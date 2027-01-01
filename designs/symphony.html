@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Symphony Console</title>
+  <style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #1c1c1e);
+  --s: var(--bg);
+  --s2: light-dark(#f5f5f7, #111113);
+  --l: light-dark(#dddfe2, #404044);
+  --t: light-dark(#202124, #f5f5f7);
+  --m: light-dark(#62666b, #b3b5ba);
+  --a: light-dark(#0071e3, #2997ff);
+  --g: light-dark(#207349, #86d6a8);
+  --y: light-dark(#8b5313, #e5b77d);
+  --r: light-dark(#aa3341, #ffa3ac);
+}
+:root[data-theme=dark] { color-scheme: dark }
+:root[data-theme=light] { color-scheme: light }
+* { box-sizing: border-box }
+body { margin:0; background:var(--bg); color:var(--t); display:flex; min-height:100dvh; font:.9375rem/1.6 "Pretendard Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+button,input,select,textarea,summary { font:inherit; color:inherit; min-width:0; min-height:2.5rem; padding:.45rem .8rem; background:var(--bg); border:1px solid var(--l); border-radius:.5rem }
+button,summary { cursor:pointer; transition:background .15s,border-color .15s }
+button:hover,summary:hover,.card:hover,.run:hover { background:var(--s2); border-color:var(--m) }
+button:disabled { opacity:.6; cursor:wait }
+:focus-visible { outline:2px solid var(--a); outline-offset:2px }
+.p { background:var(--t); border-color:transparent; color:var(--bg); font-weight:600 }
+.p:hover { background:color-mix(in oklab,var(--t) 87%,var(--bg)); border-color:transparent }
+.d,.High { color:var(--r) }.ok { color:var(--g) }.Medium { color:var(--y) }
+nav { flex:0 0 12rem; padding:1rem .75rem; display:flex; flex-direction:column; gap:.25rem; background:var(--s2); border-right:1px solid var(--l) }
+nav button { display:flex; align-items:center; gap:.75rem; text-align:left; border:0; background:transparent; color:var(--m) }
+nav button.on { background:var(--bg); color:var(--t); font-weight:600 }
+nav svg { width:1rem; height:1rem; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; flex:none }
+#collapse-nav { margin-bottom:2rem; font-size:1.15rem; font-weight:650; letter-spacing:-.04em; color:var(--t) }
+#collapse-nav b { display:inline-block; transform:rotate(-72deg); font-size:1.55rem; line-height:1 }
+nav.c { flex-basis:4rem }nav.c span { display:none }
+main { min-width:0; flex:1; padding-inline:clamp(1rem,3vw,3rem); max-width:80rem; margin-inline:auto }
+header,.title,.actions,.row { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap }
+header { padding-block:1rem; border-bottom:1px solid var(--l) }
+#q { margin-right:auto; width:min(18rem,100%); background:var(--s2); border-color:transparent }
+.controls { position:relative }.controls>div { z-index:5; position:absolute; right:0; top:100%; padding:.5rem; background:var(--bg); border:1px solid var(--l); border-radius:.5rem; width:12rem }
+.controls button { width:100%; border:0; text-align:left }
+.title { justify-content:space-between; padding:2.5rem 0 1.5rem }
+h1,h2,p { margin:0 }h1 { font-size:clamp(1.5rem,1.35rem + .6vw,1.75rem); letter-spacing:-.04em }h2 { font-size:1rem; letter-spacing:-.02em; margin-bottom:1rem }
+#v { padding-bottom:3rem }.m,.sim,th,label { color:var(--m) }.sim { font-size:.8rem }
+.overview { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:3rem }
+.box { padding:1.25rem 0 2rem; border-top:1px solid var(--l); min-width:0 }
+.worklist .box:first-child { border-top:2px solid var(--t) }
+.worklist .run:last-child { border-bottom:0; margin-bottom:0 }
+.worklist .run { padding-inline:.5rem }
+.worklist .run:hover,.worklist .run:focus-visible { border-radius:.5rem }
+.quota .bar { height:.375rem; margin-block:.75rem .5rem }
+.quota > span { font-size:.8125rem }
+.board-tools { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; padding:.5rem 0; border-block:1px solid var(--l) }
+.board-tools label { display:flex; align-items:center; gap:.5rem; min-height:44px; cursor:pointer }
+.board-tools input { width:1rem; min-height:0; height:1rem; accent-color:var(--t) }
+.board-tools #board-query { width:min(16rem,100%); height:auto; min-height:2.75rem; background:var(--s2); border-color:transparent }
+.board-tools output { margin-inline-end:auto; font-size:.8125rem; color:var(--m) }
+.lane-strip { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(min(16rem,85%),1fr); overflow-x:auto; min-height:clamp(20rem,58dvh,40rem); border-bottom:1px solid var(--l); overscroll-behavior-x:contain }
+.stage-index .stage { min-width:0; padding:0; border-radius:0; border-right:1px solid var(--l); background:var(--bg) }
+.stage-index .stage:first-child { border-left:1px solid var(--l) }
+.stage-index .stage.over { background:var(--s2); outline-offset:-2px }
+.stage h2 { margin:0; padding:.8rem 1rem; background:var(--s2); border-bottom:1px solid var(--l); font-size:.875rem }
+.stage small { margin-left:.25rem; font: .75rem ui-monospace,monospace; color:var(--m) }
+.stage .task-line { display:grid; grid-template-columns:1fr auto; gap:.55rem .5rem; text-align:left; width:100%; margin:0; padding:.9rem 1rem; border:0; border-bottom:1px solid var(--l); border-radius:0; align-items:baseline }
+.stage .task-line[hidden] { display:none }
+.task-name,.task-summary { grid-column:1/-1 }
+.task-summary { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--m); font-size:.8125rem }
+.stage .task-agent,.stage .task-priority { font-size:.75rem }
+.task-line:focus-visible { outline-offset:-3px }
+.task-name { display:grid; gap:.15rem }.task-name code,.task-agent,.empty-stage { color:var(--m) }.task-name strong { font-weight:600 }
+.task-agent,.task-priority,.empty-stage { font-size:.8125rem }.empty-stage { display:block; padding:.5rem .75rem }
+@media(max-width:52rem) {
+  .board-tools { gap:.5rem }
+  .lane-strip { grid-auto-columns:min(82%,20rem) }
+}
+.controls[open] summary { background:var(--s2) }
+.controls[open] > div { margin-top:.25rem; box-shadow:0 .375rem 1rem #0001 }
+.insights { padding:0 1.25rem; background:var(--s2); border-radius:.75rem; align-self:start }.insights .box:first-child { border:0 }
+.quota b { font-size:2rem; letter-spacing:-.04em }.quota span { color:var(--m) }
+.g,.k { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1.5rem }
+.k { grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:1rem }
+.col { background:var(--s2); padding:1rem; border-radius:.75rem; min-height:10rem }.col.over { outline:2px solid var(--a) }
+.col h2 .m { float:right }.card,.run { cursor:pointer; padding:1rem; background:var(--bg); border:1px solid var(--l); border-radius:.5rem; margin:.5rem 0; transition:border-color .18s,background .18s }
+.card>div { font-weight:600; margin:.4rem 0 1rem }.tag { font-size:.75rem; margin-right:.6rem }.run { border-width:0 0 1px; border-radius:0 }
+code,.mono,pre { font:.8rem/1.6 ui-monospace,Consolas,monospace }.dot { display:inline-block; width:.45rem; height:.45rem; margin-right:.45rem; border-radius:50% }
+.bar { background:var(--l); height:.3rem; border-radius:.25rem; margin:.6rem 0; overflow:hidden }.bar u { display:block; background:var(--g); height:100% }
+.cols { display:flex; gap:.25rem; align-items:end; min-height:5rem }
+.cols div { flex:1; min-width:0; text-align:center; color:var(--m); font-size:.75rem }
+.cols i { display:block; width:min(65%,1.25rem); margin:.25rem auto; background:var(--m); border-radius:3px }
+.row { justify-content:space-between; align-items:baseline; padding:.65rem 0; border-bottom:1px solid var(--l) }.row:last-child { border:0 }.row span:last-child { text-align:end }
+table { width:100%; border-collapse:collapse }td,th { text-align:left; padding:.65rem .4rem; border-bottom:1px solid var(--l) }th { font-weight:500 }.scroll { overflow:auto }
+form { max-width:46rem; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem }.box label,label { display:grid; gap:.35rem; font-size:.875rem }
+form label:nth-child(-n+2),form label:last-of-type { grid-column:1/-1 }form button { justify-self:start }input,select,textarea { width:100%; color:var(--t) }textarea { min-height:7rem; resize:vertical }
+aside { position:fixed; inset:0 0 0 auto; width:min(32rem,100%); overflow:auto; padding:2rem; background:var(--bg); border-left:1px solid var(--l); box-shadow:-1rem 0 3rem #0001; z-index:10; visibility:hidden; transform:translateX(100%); transition:transform .22s ease-out,visibility .22s }
+aside.open { visibility:visible; transform:none }aside h2 { margin:1.5rem 0 .5rem }pre { padding:1rem; background:var(--s2); white-space:pre-wrap }.actions { margin-block:1rem }
+.toast { position:fixed; z-index:20; bottom:1rem; left:50%; transform:translateX(-50%); background:var(--t); color:var(--bg); padding:.6rem 1rem; border-radius:.5rem; opacity:0; pointer-events:none; transition:opacity .2s }.toast.show { opacity:1 }
+@media(max-width:52rem) {
+ body { display:block }nav,nav.c { flex-direction:row; flex-wrap:wrap; padding:.5rem; gap:0; border:0; border-bottom:1px solid var(--l) }nav button { gap:.4rem }
+ #collapse-nav { display:none }nav.c span { display:inline }.overview { grid-template-columns:1fr; gap:1rem }.title { padding-top:1.5rem }
+}
+@media(max-width:40rem) {
+ button,summary,input,select { min-height:44px }#q { width:100% }header { gap:.5rem }.sim { margin-right:auto }form { grid-template-columns:1fr }.col { min-height:0 }
+}
+@media(prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
+</style>
+</head>
+<body>
+  <nav id="nav" aria-label="Main"></nav>
+  <main>
+    <header>
+      <input id="q" list="ids" placeholder="Search tasks (Ctrl K)" aria-label="Search tasks" />
+      <datalist id="ids"></datalist>
+      <span id="conn-pill" class="sim">Connecting…</span>
+      <button id="refresh-btn" type="button">Refresh</button>
+      <details class="controls"><summary>Controls</summary><div>
+      <button id="pause" type="button">Pause orchestration</button>
+      <button class="d" id="stop" type="button">Stop all agents</button>
+      </div></details>
+    </header>
+    <div class="title">
+      <div><h1 id="h">Symphony</h1></div>
+      <button class="p" id="new-task-btn" type="button">＋ New Task</button>
+    </div>
+    <div id="v"><p class="m">Loading workspace…</p></div>
+  </main>
+  <aside id="side" aria-label="Task details"></aside>
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script>
+(() => {
+  'use strict';
+
+  const $ = (s) => document.querySelector(s);
+  const pages = ['Overview', 'Board', 'New Task', 'Providers', 'History', 'Settings'];
+  const icons = [
+    'M3 3h8v8H3zM13 3h8v5h-8zM13 11h8v10h-8zM3 14h8v7H3z',
+    'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
+    'M12 5v14M5 12h14',
+    'M13 2 4 14h7l-1 8 9-12h-7z',
+    'M4 19V9M10 19V5M16 19v-7M22 19H2',
+    'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+  ].map((d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`);
+
+  const PROFILES = {
+    simple: { label: 'Simple', turns: 3, mins: 3, effort: 'Low' },
+    standard: { label: 'Standard', turns: 5, mins: 10, effort: 'Medium' },
+    complex: { label: 'Complex', turns: 15, mins: 30, effort: 'High' },
+  };
+
+  const state = {
+    page: 'Overview',
+    showEmptyStages: false,
+    openId: null,
+    pausedAll: false,
+    board: { columns: [], issues: [] },
+    liveState: { running: [], retrying: [], counts: { running: 0, retrying: 0 }, codex_totals: {} },
+    providers: { providers: [], recommended_auto_provider: null },
+    telegram: { enabled: false, connected: false },
+    stats: null,
+    runs: [],
+    health: null,
+  };
+
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  const dotColor = (st) => {
+    const s = String(st || '').toLowerCase();
+    if (s === 'done') return 'var(--g)';
+    if (s === 'in progress' || s === 'ready') return 'var(--a)';
+    if (s === 'human review' || s === 'blocked') return 'var(--y)';
+    if (s === 'failed' || s === 'cancelled') return 'var(--r)';
+    return 'var(--m)';
+  };
+
+  const dot = (st) => `<span class="dot" style="background:${dotColor(st)}"></span>`;
+  const box = (h, b) => `<div class="box"><h2>${esc(h)}</h2>${b}</div>`;
+  const row = (a, b) => `<div class="row"><span>${esc(a)}</span><span class="mono">${b}</span></div>`;
+  const bar = (l, p) => {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(p) || 0)));
+    return `<div class="row" style="border:0;padding:0"><span>${esc(l)}</span><code>${pct}%</code></div><div class="bar"><u style="width:${pct}%"></u></div>`;
+  };
+  const table = (h, r) =>
+    `<div class="scroll"><table><tr>${h.map((x) => `<th>${esc(x)}</th>`).join('')}</tr>${r
+      .map((x) => `<tr>${x.map((y) => `<td>${y}</td>`).join('')}</tr>`)
+      .join('')}</table></div>`;
+
+  const fmtNum = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString() : 'Unavailable');
+  const fmtDur = (sec) => {
+    if (typeof sec !== 'number' || !Number.isFinite(sec)) return '—';
+    const s = Math.max(0, Math.round(sec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return m > 0 ? `${m}m ${String(rem).padStart(2, '0')}s` : `${rem}s`;
+  };
+  const fmtCountdown = (iso) => {
+    if (!iso) return '';
+    const ms = Date.parse(iso) - Date.now();
+    if (!Number.isFinite(ms)) return '';
+    if (ms <= 0) return ' · resetting now';
+    const mins = Math.floor(ms / 60000);
+    const d = Math.floor(mins / 1440);
+    const h = Math.floor((mins % 1440) / 60);
+    const m = mins % 60;
+    if (d > 0) return ` · resets in ${d}d ${h}h`;
+    if (h > 0) return ` · resets in ${h}h ${m}m`;
+    return ` · resets in ${Math.max(1, m)}m`;
+  };
+
+  function profileOf(issue) {
+    for (const raw of issue.labels || []) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s.startsWith('profile:')) {
+        const k = s.slice('profile:'.length);
+        if (PROFILES[k]) return k;
+      }
+    }
+    return 'standard';
+  }
+
+  function priorityLabel(p) {
+    if (p === 0) return 'High';
+    if (p === 1) return 'Medium';
+    if (p === 2) return 'Low';
+    return 'Medium';
+  }
+
+  function toast(msg) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+const issues = [
+    {identifier:'SYM-104',title:'Restore interrupted runs',state:'In Progress',agent_kind:'codex',description:'Resume the worker from the last saved checkpoint.'},
+    {identifier:'SYM-103',title:'Review the notification copy',state:'Human Review',agent_kind:'agy',description:'Check that the failure message explains how to resume the run.'},
+    {identifier:'SYM-102',title:'Group archived tickets by month',state:'Todo',agent_kind:'codex'},
+    {identifier:'SYM-101',title:'Show the last poll time',state:'Done',agent_kind:'agy'}
+  ];
+  const columns = ['Todo','In Progress','Verify','Document','Human Review','Done','Blocked','Archive'];
+  async function apiJson(url, opts = {}) {
+    const path = url.split('?')[0].split('/').slice(3);
+    const [resource,id] = path;
+    const data = JSON.parse(opts.body || '{}');
+    const issue = issues.find(i => i.identifier === id || i.identifier === resource);
+    if (resource === 'issues') {
+      if (opts.method === 'POST') {
+        const created = {...data, identifier:'SYM-' + (101 + issues.length)};
+        issues.push(created);
+        return created;
+      }
+      return Object.assign(issue, data);
+    }
+    if (issue) {
+      const nextState = {'confirm-done':'Done',pause:'Blocked',resume:'In Progress'}[id];
+      if (nextState) issue.state = nextState;
+      return {restored:true};
+    }
+    const running = issues.filter(i => i.state === 'In Progress').map(i => ({issue_identifier:i.identifier,agent_kind:i.agent_kind,turn_count:2,tokens:{total_tokens:3680}}));
+    const providers = ['codex','agy'].map((id,i) => ({id,name:i?'Antigravity':'Codex',auth_status:'Connected',active_sessions:running.filter(r=>r.agent_kind===id).length,rate_limits:{windows:[{label:'5-hour quota',remaining_percent:i?92:78}]}}));
+    return ({
+      health:{status:'ok',version:'Preview',workflow_path:'./WORKFLOW.md'},
+      board:{board:{columns},issues}, state:{running,counts:{running:running.length}},
+      providers:{providers,recommended_auto_provider:'codex'},
+      telegram:{enabled:false}, runs:{runs:[{identifier:'SYM-101',agent_kind:'agy',status:'Done',started_at:'2026-12-21T14:00Z',completed_at:'2026-12-21T14:08Z',total_tokens:1640}]},
+      stats:{totals:{done:1,runs:3,turns:9,total:5320},cycle:{avg_seconds:480},by_day:[2,4,1,5,3,2,4].map((turns,i)=>({date:'2026-12-'+(15+i),turns}))}
+    })[resource] || {};
+  }
+  async function loadAll() {
+    try {
+      const [health, board, liveState, providers, telegram, stats, runs] = await Promise.all([
+        apiJson('/api/v1/health').catch(() => null),
+        apiJson('/api/v1/board').catch(() => ({ board: { columns: [] }, issues: [] })),
+        apiJson('/api/v1/state').catch(() => ({ running: [], retrying: [], counts: { running: 0, retrying: 0 }, codex_totals: {} })),
+        apiJson('/api/v1/providers').catch(() => ({ providers: [], recommended_auto_provider: null })),
+        apiJson('/api/v1/telegram').catch(() => ({ enabled: false, connected: false })),
+        apiJson('/api/v1/stats?days=7').catch(() => null),
+        apiJson('/api/v1/runs?limit=25').catch(() => ({ runs: [] })),
+      ]);
+      state.health = health;
+      state.board = {
+        columns: (board.board && board.board.columns) || ['In Progress', 'Human Review', 'Done', 'Blocked', 'Archive'],
+        issues: board.issues || [],
+      };
+      state.liveState = liveState;
+      state.providers = providers;
+      state.telegram = telegram;
+      state.stats = stats;
+      state.runs = runs.runs || [];
+      $('#conn-pill').textContent = health && health.status === 'ok' ? 'Sample workspace' : 'Degraded';
+    } catch (_) {
+      $('#conn-pill').textContent = 'Offline';
+    }
+    render();
+    if (state.openId) openDetail(state.openId, { keepScroll: true });
+  }
+
+  function primaryQuotaCard() {
+    const list = state.providers.providers || [];
+    const agy = list.find((p) => p.id === 'agy');
+    const codex = list.find((p) => p.id === 'codex');
+    let headline = 'Unavailable';
+    let sub = 'No live quota reported yet';
+    let pct = 0;
+
+    if (agy && agy.rate_limits && Array.isArray(agy.rate_limits.windows)) {
+      const fiveH = agy.rate_limits.windows.find((w) => String(w.label || '').toLowerCase().includes('five hour')) || agy.rate_limits.windows[0];
+      if (fiveH && typeof fiveH.remaining_percent === 'number') {
+        pct = Math.round(fiveH.remaining_percent);
+        headline = `${pct}%`;
+        const used = codex?.rate_limits?.primary?.usedPercent;
+        const codexNote = Number.isFinite(used) ? ` · Codex used ${used}%` : '';
+        sub = `Antigravity · ${fiveH.label || '5-hour window'}${fmtCountdown(fiveH.reset_at)}${codexNote}`;
+      }
+    } else if (codex && codex.rate_limits && codex.rate_limits.primary && typeof codex.rate_limits.primary.usedPercent === 'number') {
+      pct = Math.max(0, 100 - Math.round(codex.rate_limits.primary.usedPercent));
+      headline = `${pct}%`;
+      sub = `Codex · 5-hour window${fmtCountdown(codex.rate_limits.primary.resetsAt)}`;
+    }
+
+    return `<div class="box quota"><h2>Provider quota left</h2><b>${esc(headline)}</b><div class="bar"><u style="width:${pct}%"></u></div><span>${esc(sub)}</span></div>`;
+  }
+
+  const Views = {
+    Overview: () => {
+      const issues = state.board.issues;
+      const running = state.liveState.running || [];
+      const needs = issues.filter((i) => ['human review', 'blocked', 'failed'].includes(String(i.state || '').toLowerCase()));
+      const days = (state.stats && state.stats.by_day) || [];
+      const maxDay = Math.max(1, ...days.map((d) => Number(d.done || 0) + Number(d.turns || 0)));
+      let weeklyActivity = '<p class="m">No activity recorded yet.</p>';
+      if (days.length === 1) {
+        const day = days[0];
+        const turns = Number(day.turns || 0);
+        const done = Number(day.done || 0);
+        weeklyActivity = `<p class="m"><time>${esc(day.date)}</time></p><p>${turns} agent ${turns === 1 ? 'turn' : 'turns'} · ${done} ${done === 1 ? 'ticket' : 'tickets'} completed</p>`;
+      } else if (days.length > 1) {
+        const bars = days.slice(-7).map((d) => {
+            const val = Number(d.done || 0) + Number(d.turns || 0);
+            const h = Math.round((val / maxDay) * 84);
+            const label = String(d.date || '').slice(5);
+            return `<div title="${Number(d.turns || 0)} agent turns · ${Number(d.done || 0)} tickets completed"><span>${val}</span><i style="height:${h}px"></i>${esc(label)}</div>`;
+          }).join('');
+        weeklyActivity = `<div class="cols" role="group" aria-label="Agent turns and ticket completions by date">${bars}</div>`;
+      }
+
+      const runningHtml = running.length
+        ? running.map((r) => {
+            const issue = issues.find((i) => i.identifier === r.issue_identifier) || {};
+            const pf = PROFILES[profileOf(issue)] || PROFILES.standard;
+            const turns = Number(r.turn_count || 0);
+            const pct = Math.min(100, Math.round((turns / pf.turns) * 100));
+            return `<div class="run" tabindex="0" data-id="${esc(r.issue_identifier)}">
+              ${dot('In Progress')}<b>${esc(r.issue_identifier)}</b> ${esc(issue.title || '')}
+              <br><span class="m">${esc(r.agent_kind || 'codex')} · ${turns} of ${pf.turns} turns · ${fmtNum(r.tokens && r.tokens.total_tokens)} tokens</span>
+              <div class="bar"><u style="width:${pct}%"></u></div>
+            </div>`;
+          }).join('')
+        : '<p class="m">No active agents running right now.</p>';
+
+      const needsHtml = needs.length
+        ? needs.map((i) => `<div class="run" tabindex="0" data-id="${esc(i.identifier)}">${dot(i.state)}<b>${esc(i.identifier)}</b> ${esc(i.title)}<br><span class="m">${esc(i.state)} · ${esc(i.agent_kind || 'default')}</span></div>`).join('')
+        : '<p class="m">Nothing waiting for review.</p>';
+
+      const tg = state.telegram || {};
+      const tgHtml = row('Status', tg.connected ? '<span class="ok">Connected</span>' : esc(tg.enabled ? 'Reconnecting' : 'Not configured'))
+        + row('Last poll', esc(tg.last_successful_poll_at || 'Unavailable'))
+        + row('Last notification', esc(tg.last_notification_at || 'None yet'));
+
+      return `<div class="overview">
+        <section class="worklist">${box(`Needs you · ${needs.length}`, needsHtml)}
+          ${box(`Working · ${running.length}`, runningHtml)}</section>
+        <section class="insights">${primaryQuotaCard()}
+          ${box('Activity this week', weeklyActivity)}
+          ${box('Telegram', tgHtml)}</section>
+      </div>`;
+    },
+
+    Board: () => {
+      const cols = state.board.columns;
+      const issues = state.board.issues;
+      if (!cols.length) return '<p class="m">Board unavailable. Check the connection and select Refresh.</p>';
+      const showEmpty = state.showEmptyStages || !issues.length;
+      return `<div class="stage-index">
+        <div class="board-tools"><input type="search" id="board-query" placeholder="Filter tickets…" aria-label="Filter board tickets">
+        <output id="board-count"></output>
+        <label><input type="checkbox" id="empty-stages" ${showEmpty ? 'checked' : ''} ${!issues.length ? 'disabled' : ''}> Show empty stages</label></div>
+        <div class="lane-strip" tabindex="0" role="region" aria-label="Workflow lanes">${cols.map((colName) => {
+        const colIssues = issues.filter((i) => String(i.state || '').toLowerCase() === String(colName).toLowerCase());
+        if (!colIssues.length && !showEmpty) return '';
+        return `<section class="col stage" data-c="${esc(colName)}">
+          <h2>${dot(colName)}${esc(colName)} <small>${colIssues.length}</small></h2>
+          <div class="stage-tasks">${colIssues.length ? '' : '<span class="empty-stage">No tasks</span>'}
+          ${colIssues.map((i) => {
+            const pr = priorityLabel(i.priority);
+            const pf = PROFILES[profileOf(i)]?.label || 'Standard';
+            const ai = i.agent_kind || 'default';
+            return `<button class="card task-line" type="button" draggable="true" data-id="${esc(i.identifier)}">
+              <span class="task-name"><code>${esc(i.identifier)}</code><strong>${esc(i.title)}</strong></span>
+              ${i.description ? `<span class="task-summary">${esc(i.description.split('\n')[0])}</span>` : ''}
+              <span class="task-agent">${esc(ai)} · ${esc(pf)}</span>
+              <span class="task-priority ${pr}">${pr} priority</span>
+            </button>`;
+          }).join('')}
+          </div></section>`;
+      }).join('')}</div></div>`;
+    },
+
+    'New Task': () => {
+      const rec = state.providers.recommended_auto_provider || 'codex';
+      const opts = state.board.issues.map((i) => `<option value="${esc(i.identifier)}">${esc(i.identifier)} — ${esc(i.title)}</option>`).join('');
+      const states = state.board.columns.map((c) => `<option value="${esc(c)}" ${c === 'In Progress' ? 'selected' : ''}>${esc(c)}</option>`).join('');
+      return `<form id="new-task-form">
+        <label>Title<input name="title" required placeholder="e.g. Build REST endpoint for invoices" /></label>
+        <label>Prompt / Description<textarea name="description" required placeholder="Describe what to build, acceptance criteria, and any constraints."></textarea></label>
+        <label>AI provider
+          <select name="agent_kind">
+            <option value="auto">Automatic (currently recommends: ${esc(rec)})</option>
+            <option value="codex">Codex CLI</option>
+            <option value="agy">Antigravity CLI (agy)</option>
+          </select>
+        </label>
+        <label>Initial lane<select name="state">${states}</select></label>
+        <label>Priority
+          <select name="priority">
+            <option value="0">High</option>
+            <option value="1" selected>Medium</option>
+            <option value="2">Low</option>
+          </select>
+        </label>
+        <label>Depends on (optional)<select name="blocked_by"><option value="">None</option>${opts}</select></label>
+        <label>Execution profile
+          <select name="profile">
+            <option value="simple">Simple: 3 turns, 3 min, Low reasoning</option>
+            <option value="standard" selected>Standard (default): 5 turns, 10 min, Medium reasoning</option>
+            <option value="complex">Complex: 15 turns, 30 min, High reasoning</option>
+          </select>
+        </label>
+        <button class="p" type="submit">Create task</button>
+      </form>`;
+    },
+
+    Providers: () => {
+      const cards = (state.providers.providers || []).map((p) => {
+        const tok = p.tokens || {};
+        const rl = p.rate_limits;
+        let barsHtml = '<p class="m">Quota: Unavailable (not reported yet)</p>';
+        if (rl && Array.isArray(rl.windows) && rl.windows.length) {
+          barsHtml = rl.windows.map((w) =>
+            bar(`${w.label}${fmtCountdown(w.reset_at)}`, w.remaining_percent)
+          ).join('');
+        } else if (rl && rl.primary && typeof rl.primary.usedPercent === 'number') {
+          barsHtml = bar(`5-hour quota left${fmtCountdown(rl.primary.resetsAt)}`, Math.max(0, 100 - rl.primary.usedPercent));
+        }
+        const badge = state.providers.recommended_auto_provider === p.id ? ' · Auto pick' : '';
+        return box(
+          `${p.name}${badge}`,
+          row('Connection', esc(p.auth_status || 'Unavailable'))
+            + row('Model', esc(p.model || 'Unavailable'))
+            + row('Active sessions', String(p.active_sessions ?? 0))
+            + row('Tokens (today / week / total)', `${fmtNum(tok.today)} / ${fmtNum(tok.this_week)} / ${fmtNum(tok.total)}`)
+            + '<br>' + barsHtml
+        );
+      }).join('');
+      const tg = state.telegram || {};
+      const tgCard = box(
+        'Telegram Remote Control',
+        row('Status', tg.connected ? '<span class="ok">Connected</span>' : esc(tg.enabled ? 'Disconnected' : 'Not configured'))
+          + row('Last successful poll', esc(tg.last_successful_poll_at || 'Unavailable'))
+          + row('Last notification', esc(tg.last_notification_at || 'None yet'))
+          + (tg.last_error ? row('Last error', `<span class="d">${esc(tg.last_error)}</span>`) : '')
+      );
+      return `<div class="g">${cards}${tgCard}</div>`;
+    },
+
+    History: () => {
+      const s = state.stats || { totals: {}, cycle: {}, by_day: [] };
+      const totals = s.totals || {};
+      const runRows = (state.runs || []).slice(0, 25).map((r) => {
+        const start = r.started_at ? Date.parse(r.started_at) : NaN;
+        const end = r.completed_at ? Date.parse(r.completed_at) : NaN;
+        const dur = Number.isFinite(start) && Number.isFinite(end) ? fmtDur((end - start) / 1000) : '—';
+        const tok = r.total_tokens && r.total_tokens > 0 ? fmtNum(r.total_tokens) : 'Unavailable';
+        return [
+          `<code>${esc(r.identifier)}</code>`,
+          esc(r.agent_kind || '—'),
+          esc(r.status || '—'),
+          dur,
+          tok,
+        ];
+      });
+      return `<div class="g">
+        ${box('Totals (last 7 days)', row('Tickets completed', String(totals.done ?? 0)) + row('Runs', String(totals.runs ?? 0)) + row('Turns', String(totals.turns ?? 0)) + row('Total tokens', fmtNum(totals.total)))}
+        ${box('Average cycle time', row('Avg duration', fmtDur(s.cycle && s.cycle.avg_seconds)) + row('Active running', String(state.liveState.counts?.running ?? 0)) + row('Retrying', String(state.liveState.counts?.retrying ?? 0)))}
+      </div>${box('Recent runs', runRows.length ? table(['Task', 'Provider', 'Status', 'Duration', 'Tokens'], runRows) : '<p class="m">No runs recorded yet.</p>')}`;
+    },
+
+    Settings: () => {
+      const h = state.health || {};
+      return `<div class="g">
+        ${box('Appearance', '<label>Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>')}
+        ${box('Orchestrator Configuration', row('Version', esc(h.version || '—')) + row('Workflow', esc(h.workflow_path || '—')) + row('Status', esc(h.status || '—')) + row('Max concurrency', '1') + row('Sandbox', 'workspace-write (network enabled for deps)') + row('Push on Done', 'Disabled (local only)'))}
+        ${box('Execution Profiles (ceilings, not targets)', table(['Profile', 'Max turns', 'Timeout', 'Reasoning'], Object.values(PROFILES).map((p) => [p.label, String(p.turns), `${p.mins} min`, p.effort])))}
+      </div>`;
+    },
+  };
+
+  let boardMarkup = '';
+  let boardQuery = '';
+  function filterTickets() {
+    const term = boardQuery.trim().toLowerCase();
+    let total = 0;
+    for (const lane of document.querySelectorAll('.stage')) {
+      let count = 0;
+      for (const ticket of lane.querySelectorAll('.task-line')) {
+        ticket.hidden = !ticket.textContent.toLowerCase().includes(term);
+        if (!ticket.hidden) count++;
+      }
+      lane.querySelector('small').textContent = count;
+      total += count;
+    }
+    $('#board-count').textContent = total + (total === 1 ? ' ticket' : ' tickets');
+  }
+  document.addEventListener('input', event => {
+    if (event.target.id !== 'board-query') return;
+    boardQuery = event.target.value;
+    filterTickets();
+  });
+
+  function render() {
+    const nav = $('#nav');
+    nav.innerHTML =
+      `<button type="button" id="collapse-nav" aria-label="Collapse sidebar"><b>≡</b><span>Symphony</span></button>` +
+      pages.map((p, i) => `<button type="button" class="${p === state.page ? 'on' : ''}" data-page="${p}" title="${p}">${icons[i]}<span>${p}</span></button>`).join('');
+    $('#h').textContent = state.page === 'Overview' ? 'Workspace overview' : state.page;
+    $('#new-task-btn').hidden = state.page === 'New Task';
+    $('#ids').innerHTML = state.board.issues.map((i) => `<option value="${esc(i.identifier)}">${esc(i.title)}</option>`).join('');
+    const view = $('#v');
+    const changedPage = view.dataset.page !== state.page;
+    if (state.page === 'Board') {
+      const markup = Views.Board();
+      if (changedPage || markup !== boardMarkup) {
+        const scroll = $('.lane-strip')?.scrollLeft || 0;
+        const searchFocused = document.activeElement.id === 'board-query';
+        view.innerHTML = markup;
+        boardMarkup = markup;
+        if ($('#board-query')) {
+          $('#board-query').value = boardQuery;
+          filterTickets();
+          $('.lane-strip').scrollLeft = scroll;
+          if (searchFocused) $('#board-query').focus();
+        }
+      }
+    } else if (changedPage || state.page !== 'New Task') view.innerHTML = Views[state.page]();
+    view.dataset.page = state.page;
+    if (changedPage) {
+      view.scrollTop = 0;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        view.animate([{opacity: 0, transform: 'translateY(4px)'}, {opacity: 1, transform: 'none'}], {duration: 220, easing: 'ease-out'});
+    }
+    if ($('#theme')) $('#theme').value = document.documentElement.dataset.theme || 'system';
+  }
+
+  function closeSide() {
+    state.openId = null;
+    $('#side').classList.remove('open');
+  }
+
+  async function openDetail(id) {
+    state.openId = id;
+    const side = $('#side');
+    side.classList.add('open');
+    side.innerHTML = '<p class="m">Loading…</p>';
+    try {
+      const d = await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`);
+      const pfKey = profileOf(d);
+      const pf = PROFILES[pfKey] || PROFILES.standard;
+      const stLower = String(d.state || '').toLowerCase();
+      const acts = [];
+      if (stLower === 'human review') {
+        acts.push(`<button class="p" data-act="approve" data-id="${esc(id)}">Approve &amp; ship</button>`);
+        acts.push(`<button data-act="changes" data-id="${esc(id)}">Request changes</button>`);
+      }
+      if (stLower === 'in progress') {
+        acts.push(`<button class="d" data-act="pause" data-id="${esc(id)}">Pause</button>`);
+      }
+      if (stLower === 'blocked' || stLower === 'failed' || (d.live && d.live.paused)) {
+        acts.push(`<button class="p" data-act="resume" data-id="${esc(id)}">Resume</button>`);
+      }
+      acts.push(`<button data-act="restore" data-id="${esc(id)}">Restore workspace</button>`);
+
+      const runsForTask = (state.runs || []).filter((r) => r.identifier === id);
+      const lastRun = runsForTask[0] || null;
+      const tokText = lastRun && lastRun.total_tokens > 0 ? fmtNum(lastRun.total_tokens) : 'Unavailable';
+
+      side.innerHTML = `
+        <button type="button" id="close-side">Close</button>
+        <h2><code>${esc(d.identifier)}</code> ${esc(d.title)}</h2>
+        <p>${dot(d.state)}${esc(d.state)} · ${esc(d.agent_kind || 'default')} · ${esc(pf.label)} profile</p>
+        <div class="actions">${acts.join('')}</div>
+        <h2>Description</h2>
+        <pre>${esc(d.description || 'No description.')}</pre>
+        <h2>Budget &amp; Telemetry</h2>
+        ${row('Profile ceiling', `${pf.turns} turns / ${pf.mins} min / ${pf.effort}`)}
+        ${row('Last run status', esc(lastRun ? lastRun.status : 'Not started'))}
+        ${row('Tokens', tokText)}
+        <h2>Workspace &amp; Artifacts</h2>
+        ${row('Workspace path', `~/symphony_workspaces/personal/${esc(d.identifier)}`)}
+        ${row('Git branch', `symphony/${esc(d.identifier)}`)}
+        ${lastRun && lastRun.commit_sha ? row('Commit', esc(lastRun.commit_sha.slice(0, 8))) : ''}
+        ${lastRun && lastRun.failure_message ? `<h2>Last Error</h2><pre class="d">${esc(lastRun.failure_message)}</pre>` : ''}
+      `;
+    } catch (err) {
+      side.innerHTML = `<button type="button" id="close-side">Close</button><p class="d">${esc(err.message)}</p>`;
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const navBtn = e.target.closest('#nav button[data-page]');
+    if (navBtn) {
+      state.page = navBtn.dataset.page;
+      closeSide();
+      render();
+      return;
+    }
+    if (e.target.closest('#collapse-nav')) {
+      $('#nav').classList.toggle('c');
+      return;
+    }
+    if (e.target.closest('#new-task-btn')) {
+      state.page = 'New Task';
+      closeSide();
+      render();
+      return;
+    }
+    if (e.target.closest('#close-side')) {
+      closeSide();
+      return;
+    }
+    const card = e.target.closest('.card, .run');
+    if (card && card.dataset.id) {
+      openDetail(card.dataset.id);
+      return;
+    }
+    const actBtn = e.target.closest('#side button[data-act]');
+    if (actBtn) {
+      const id = actBtn.dataset.id;
+      const act = actBtn.dataset.act;
+      actBtn.disabled = true;
+      try {
+        if (act === 'approve') {
+          await apiJson(`/api/v1/${encodeURIComponent(id)}/confirm-done`, { method: 'POST' });
+          toast(`Approved ${id}`);
+        } else if (act === 'changes') {
+          await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ state: 'In Progress' }) });
+          toast(`Moved ${id} back to In Progress`);
+        } else if (act === 'pause') {
+          await apiJson(`/api/v1/${encodeURIComponent(id)}/pause`, { method: 'POST', body: JSON.stringify({ reason: 'Paused by operator' }) });
+          toast(`Paused ${id}`);
+        } else if (act === 'resume') {
+          await apiJson(`/api/v1/${encodeURIComponent(id)}/resume`, { method: 'POST' });
+          await apiJson('/api/v1/refresh', { method: 'POST' });
+          toast(`Resumed ${id}`);
+        } else if (act === 'restore') {
+          const r = await apiJson(`/api/v1/${encodeURIComponent(id)}/restore-workspace`, { method: 'POST' });
+          toast(r.restored ? `Restored workspace for ${id}` : `Workspace already present for ${id}`);
+        }
+        await loadAll();
+      } catch (err) {
+        toast(`Action failed: ${err.message}`);
+        actBtn.disabled = false;
+      }
+    }
+  });
+
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id !== 'new-task-form') return;
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    let agentKind = String(fd.get('agent_kind') || 'codex');
+    if (agentKind === 'auto') {
+      agentKind = state.providers.recommended_auto_provider || 'codex';
+    }
+    const dep = String(fd.get('blocked_by') || '').trim();
+    const payload = {
+      title: String(fd.get('title') || '').trim(),
+      description: String(fd.get('description') || ''),
+      state: String(fd.get('state') || 'In Progress'),
+      priority: Number(fd.get('priority') || 1),
+      agent_kind: agentKind,
+      labels: [`profile:${String(fd.get('profile') || 'standard')}`],
+      blocked_by: dep ? [dep] : [],
+    };
+    try {
+      const created = await apiJson('/api/v1/issues', { method: 'POST', body: JSON.stringify(payload) });
+      toast(`Created ${created.identifier}`);
+      state.page = 'Board';
+      await loadAll();
+    } catch (err) {
+      toast(`Create failed: ${err.message}`);
+    }
+  });
+
+  $('#v').ondragstart = (e) => {
+    const c = e.target.closest('.card');
+    if (c) e.dataTransfer.setData('text/plain', c.dataset.id);
+  };
+  $('#v').ondragover = (e) => {
+    const col = e.target.closest('.col');
+    if (col) {
+      e.preventDefault();
+      col.classList.add('over');
+    }
+  };
+  $('#v').ondragleave = (e) => e.target.closest('.col')?.classList.remove('over');
+  $('#v').ondrop = async (e) => {
+    e.preventDefault();
+    const col = e.target.closest('.col');
+    if (!col) return;
+    col.classList.remove('over');
+    const id = e.dataTransfer.getData('text/plain');
+    if (!id) return;
+    try {
+      await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: col.dataset.c }),
+      });
+      toast(`Moved ${id} → ${col.dataset.c}`);
+      await loadAll();
+    } catch (err) {
+      toast(`Move failed: ${err.message}`);
+    }
+  };
+
+  document.addEventListener('change', (event) => {
+    if (event.target.id === 'empty-stages') {
+      state.showEmptyStages = event.target.checked;
+      render();
+      $('#empty-stages').focus();
+      return;
+    }
+    if (event.target.id !== 'theme') return;
+    document.documentElement.dataset.theme = event.target.value;
+    try { localStorage.setItem('symphony.theme', event.target.value); } catch (_) {}
+  });
+  $('#refresh-btn').onclick = async () => {
+    await apiJson('/api/v1/refresh', { method: 'POST' }).catch(() => {});
+    await loadAll();
+    toast('Refreshed');
+  };
+  $('#pause').onclick = async () => {
+    const running = state.liveState.running || [];
+    for (const r of running) {
+      await apiJson(`/api/v1/${encodeURIComponent(r.issue_identifier)}/pause`, { method: 'POST', body: JSON.stringify({ reason: 'Paused via header' }) }).catch(() => {});
+    }
+    toast(running.length ? `Paused ${running.length} active worker(s)` : 'No active workers to pause');
+    await loadAll();
+  };
+  $('#stop').onclick = async () => {
+    const b = $('#stop');
+    if (b.textContent !== 'Confirm stop') {
+      b.textContent = 'Confirm stop';
+      setTimeout(() => { if (b.textContent === 'Confirm stop') b.textContent = 'Stop all agents'; }, 4000);
+      return;
+    }
+    b.textContent = 'Stop all agents';
+    const running = state.liveState.running || [];
+    for (const r of running) {
+      await apiJson(`/api/v1/${encodeURIComponent(r.issue_identifier)}/pause`, { method: 'POST', body: JSON.stringify({ reason: 'Emergency stop all' }) }).catch(() => {});
+    }
+    toast(`Stopped ${running.length} worker(s)`);
+    await loadAll();
+  };
+  $('#q').onchange = (e) => {
+    const id = e.target.value.trim();
+    if (id && state.board.issues.some((i) => i.identifier === id)) {
+      openDetail(id);
+      e.target.value = '';
+    }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && e.target.matches('.run')) e.target.click();
+    if (e.key === 'Escape') {
+      closeSide();
+      const controls = document.querySelector('.controls[open]');
+      if (controls) {
+        controls.open = false;
+        controls.querySelector('summary').focus();
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#q').focus();
+    }
+  });
+
+  try {
+    document.documentElement.dataset.theme = localStorage.getItem('symphony.theme') || 'system';
+  } catch (_) {}
+
+  loadAll();
+  setInterval(loadAll, 5000);
+})();
+</script>
+</body>
+</html>

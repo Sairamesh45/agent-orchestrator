@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dispatch board · Symphony</title><style>
+:root{color-scheme:light dark;--paper:light-dark(#fff,#1c1c1e);--wash:light-dark(#f5f5f7,#111113);--ink:light-dark(#202124,#f3f3f4);--muted:light-dark(#60636a,#b4b5bd);--line:light-dark(#dedfe2,#414145);--blue:light-dark(#0071e3,#2997ff);--green:light-dark(#24724c,#89d8a9);--amber:light-dark(#895111,#ecc084);--mono:ui-monospace,Consolas,monospace}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font: .9375rem/1.6 "Pretendard Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header,nav,.heading,.cardfoot,.lanehead,.tools{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+header{padding:1rem max(1rem,calc((100% - 72rem)/2));border-bottom:1px solid var(--line);justify-content:space-between}
+strong.brand{display:flex;align-items:center;gap:.65rem;font-size:1.15rem;letter-spacing:-.05em}
+.mark{display:inline-flex;align-items:center;gap:3px;height:24px}
+.mark i{width:4px;height:14px;background:var(--ink);transform:skew(-15deg)}
+.mark i:nth-child(2){height:24px}
+.mark i:last-child{height:19px}
+nav a,button,select{font:inherit;color:var(--ink);text-decoration:none;background:transparent;border:0;border-radius:.5rem;padding:.5rem .8rem;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
+nav a[aria-current],button:hover,nav a:hover,select:hover{background:var(--wash)}
+a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+main{max-width:75rem;margin:auto;padding:3rem 1.5rem}
+.meta,time,.axis,.id{color:var(--muted);font: .78rem/1.55 var(--mono);font-variant-numeric:tabular-nums}
+.heading{justify-content:space-between;margin:.5rem 0 2rem}
+h1{font-size:clamp(1.5rem,1.35rem + .6vw,1.75rem);letter-spacing:-.045em;margin:0}
+h2,h3,p{margin:0}
+h2{font-size:1rem}
+h3{font-size:1rem;line-height:1.45;letter-spacing:-.015em}
+.summary{display:flex;gap:1rem;align-items:center;border-block:1px solid var(--line);padding:.75rem 0;flex-wrap:wrap}
+.summary b{font-weight:600}
+.dot{width:.5rem;height:.5rem;display:inline-block;border-radius:50%;background:var(--green);margin-right:.4rem}
+.review{background:var(--amber)}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;margin-top:2rem}
+.lane{background:var(--wash);padding:1rem;border-radius:.75rem;min-height:23rem}
+.lanehead{justify-content:space-between;margin-bottom:1rem}
+.ticket{display:block;width:100%;text-align:left;background:var(--paper);border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin-bottom:.5rem;transition:border-color .18s,transform .18s}
+.ticket:hover{border-color:var(--muted);background:var(--paper);transform:translateY(-2px)}
+.ticket h3{margin:.5rem 0 1.5rem}
+.cardfoot{justify-content:space-between;color:var(--muted);font-size:.8rem}
+.timeline{margin:2rem 0}
+.run{padding:1.5rem 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(9rem,1fr) 2fr;align-items:center;gap:2rem}
+.track{position:relative;height:2.25rem;background:var(--wash);border-radius:.25rem}
+.bar{position:absolute;top:.5rem;height:1.25rem;left:var(--start);width:var(--length);background:var(--green);border-radius:3px;transform-origin:left;animation:grow .48s ease-out}
+.axis{display:flex;justify-content:space-between}
+.events{margin:1rem 0;padding:0;list-style:none}
+.events li{border-top:1px solid var(--line);padding:.8rem 0;display:flex;gap:1.5rem}
+.events time{min-width:3rem}
+dialog{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:1rem;padding:2rem;width:min(28rem,90vw)}
+dialog::backdrop{background:#1115}
+dialog p{margin:1rem 0}
+.tools{justify-content:space-between;margin-top:2rem;color:var(--muted)}
+main,dialog[open]{animation:enter .22s ease-out}
+@keyframes enter{from{opacity:0;transform:translateY(5px)}
+}
+@keyframes grow{from{transform:scaleX(.04)}
+}
+@view-transition{navigation:auto}
+@media(max-width:64rem){.board{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:40rem){main{padding:2rem 1rem}
+.board{grid-template-columns:1fr}
+.lane{min-height:0}
+.run{grid-template-columns:1fr;gap:.6rem}
+header,nav{gap:.4rem}
+}
+@media(prefers-reduced-motion:reduce){*,*::view-transition-old(root),*::view-transition-new(root){animation:none!important;transition:none!important}
+.ticket:hover{transform:none}
+}
+
+</style></head><body>
+<header><strong class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Symphony</strong><nav aria-label="Workspace"><a href="board.html" aria-current="page">Board</a><a href="activity.html" >Activity</a></nav></header>
+<main><span class="meta">Workspace / oh-my-symphony</span>
+<div class="heading"><h1>Dispatch board</h1><label>Show <select id="filter"><option>All tickets</option><option>Needs you</option><option>Working</option></select></label></div>
+<div class="summary"><b><i class="dot review"></i>1 needs you</b><b><i class="dot"></i>3 working</b><span class="meta">2 queued</span></div>
+<div class="board"><section class="lane" data-filter="Queued"><div class="lanehead"><h2>Todo</h2><span class="meta">2</span></div><button class="ticket" data-desc="Stop retrying after the configured number of attempts."><span class="id">SYM-104</span><h3>Add a retry limit</h3><span class="cardfoot"><span>Queued</span><span>—</span></span></button>
+<button class="ticket" data-desc="Group archived tickets by completion month."><span class="id">SYM-105</span><h3>Group archived tickets</h3><span class="cardfoot"><span>Queued</span><span>—</span></span></button></section>
+<section class="lane" data-filter="Working"><div class="lanehead"><h2>In Progress</h2><span class="meta">2</span></div><button class="ticket" data-desc="Resume a worker from its most recent saved checkpoint."><span class="id">SYM-101</span><h3>Restore interrupted runs</h3><span class="cardfoot"><span>Codex</span><span>12 min</span></span></button>
+<button class="ticket" data-desc="Display the most recent successful tracker poll."><span class="id">SYM-102</span><h3>Show the last poll time</h3><span class="cardfoot"><span>Claude Code</span><span>8 min</span></span></button></section>
+<section class="lane" data-filter="Working"><div class="lanehead"><h2>Verify</h2><span class="meta">1</span></div><button class="ticket" data-desc="Verify that a reused workspace keeps its branch and ticket history."><span class="id">SYM-100</span><h3>Check workspace reuse</h3><span class="cardfoot"><span>Gemini</span><span>16 min</span></span></button></section>
+<section class="lane" data-filter="Needs you"><div class="lanehead"><h2>Human Review</h2><span class="meta">1</span></div><button class="ticket" data-desc="Read the proposed worker failure message and confirm the recovery instructions."><span class="id">SYM-099</span><h3>Review notification copy</h3><span class="cardfoot"><span>Needs you</span><span>24 min</span></span></button></section></div>
+<footer class="tools"><span class="meta">Sample workspace</span><div><button id="help">Shortcuts</button><label>Theme <select id="theme"><option value="light dark">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div></footer></main>
+<dialog aria-labelledby="panel-title"><h2 id="panel-title"></h2><p></p><form method="dialog"><button>Close</button></form></dialog>
+<script>const panel = document.querySelector('dialog');
+function showPanel(title, description) {
+  panel.querySelector('h2').textContent = title;
+  panel.querySelector('p').textContent = description;
+  panel.showModal();
+}
+document.querySelectorAll('.ticket').forEach(ticket => {
+  ticket.onclick = () => showPanel(ticket.querySelector('h3').textContent, ticket.dataset.desc);
+});
+const filter = document.querySelector('#filter');
+if (filter) filter.onchange = () => {
+  for (const lane of document.querySelectorAll('.lane')) {
+    lane.hidden = filter.value !== 'All tickets' && filter.value !== lane.dataset.filter;
+  }
+};
+const help = document.querySelector('#help');
+help.onclick = () => showPanel('Keyboard shortcuts', 'B opens the board. A opens activity. Tab moves between controls. Escape closes this window.');
+document.onkeydown = event => {
+  if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || panel.open || event.target.matches('select')) return;
+  if (event.key === '?') {help.focus(); help.click();}
+  if (event.key === 'b') location.href = 'board.html';
+  if (event.key === 'a') location.href = 'activity.html';
+};
+const theme = document.querySelector('#theme');
+function applyTheme() {
+  document.documentElement.style.colorScheme = theme.value;
+}
+try { theme.value = localStorage.getItem('symphony-preview-theme') || 'light dark'; } catch {}
+applyTheme();
+theme.onchange = () => {
+  applyTheme();
+  try { localStorage.setItem('symphony-preview-theme', theme.value); } catch {}
+};</script></body></html>
