@@ -43,7 +43,7 @@ def _error_response(status: int, code: str, message: str) -> web.Response:
 
 
 def build_app(orchestrator: Orchestrator) -> web.Application:
-    app = web.Application()
+    app = web.Application(client_max_size=25 * 1024 * 1024)
 
     async def handle_state(_request: web.Request) -> web.Response:
         return web.json_response(orchestrator.snapshot())

@@ -39,6 +39,12 @@ from ..workflow import (
 )
 from ..workflow.mutate import WorkflowMutationError
 from ..workflow.verify import verify_trace_path
+from .attachments import (
+    delete_attachment,
+    list_attachments,
+    resolve_attachment,
+    save_attachments,
+)
 from .context import _Ctx
 from .payloads import (
     _columns_payload,
@@ -528,6 +534,9 @@ def _register_issue_routes(
             if store is not None
             else []
         )
+        attachments = await asyncio.to_thread(
+            list_attachments, ctx.workflow_dir(), identifier
+        )
         return web.json_response(
             {
                 **card,
@@ -537,6 +546,7 @@ def _register_issue_routes(
                 "scheduling": scheduling,
                 "budgets": budgets,
                 "artifacts": artifacts,
+                "attachments": attachments,
             }
         )
 
@@ -761,6 +771,88 @@ def _register_issue_routes(
             {"identifier": identifier, "skipped": True, "message": message}
         )
 
+    async def handle_issue_attachments(request: web.Request) -> web.Response:
+        identifier = _check_identifier(request.match_info["identifier"])
+        tracker = ctx.file_tracker()
+        path = await asyncio.to_thread(tracker.find_path, identifier)
+        if path is None:
+            return _json_error(404, "issue_not_found", f"unknown issue {identifier}")
+        items = await asyncio.to_thread(list_attachments, ctx.workflow_dir(), identifier)
+        return web.json_response({"attachments": items})
+
+    async def handle_issue_attachment_upload(request: web.Request) -> web.Response:
+        identifier = _check_identifier(request.match_info["identifier"])
+        tracker = ctx.file_tracker()
+        path = await asyncio.to_thread(tracker.find_path, identifier)
+        if path is None:
+            return _json_error(404, "issue_not_found", f"unknown issue {identifier}")
+        body = await _read_json(request)
+        files = body.get("files")
+        saved = await asyncio.to_thread(
+            save_attachments, ctx.workflow_dir(), identifier, files
+        )
+        # Record attachment paths in the ticket description so workers can read them.
+        if saved:
+            def _append_attachment_note() -> None:
+                _, cur_body = parse_ticket_file(path)
+                lines = [
+                    f"- `{s['name']}` (`.symphony/attachments/{identifier}/files/{s['name']}`)"
+                    for s in saved
+                    if s["name"] not in cur_body
+                ]
+                if lines:
+                    suffix = "\n".join(lines)
+                    if "## Attachments" in cur_body:
+                        new_body = cur_body.rstrip() + "\n" + suffix
+                    else:
+                        new_body = (
+                            (cur_body.rstrip() + "\n\n" if cur_body.strip() else "")
+                            + "## Attachments\n"
+                            + suffix
+                        )
+                    tracker.update_fields(identifier, description=new_body)
+
+            await asyncio.to_thread(_append_attachment_note)
+        return web.json_response({"attachments": saved}, status=201)
+
+    async def handle_issue_attachment_file(request: web.Request) -> web.StreamResponse:
+        identifier = _check_identifier(request.match_info["identifier"])
+        name = request.match_info["name"]
+        resolved = await asyncio.to_thread(
+            resolve_attachment, ctx.workflow_dir(), identifier, name
+        )
+        if resolved is None:
+            return _json_error(
+                404, "attachment_not_found", f"unknown attachment {name} on {identifier}"
+            )
+        file_path, record = resolved
+        ct = str(record.get("content_type") or "application/octet-stream")
+        inline = ct in _INLINE_ARTIFACT_TYPES or ct == "application/pdf"
+        disposition = "inline" if inline else "attachment"
+        return web.FileResponse(
+            file_path,
+            headers={
+                "Content-Type": ct,
+                "Content-Disposition": f'{disposition}; filename="{_ascii_filename(name)}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; sandbox allow-downloads",
+                "X-Frame-Options": "DENY",
+            },
+        )
+
+    async def handle_issue_attachment_delete(request: web.Request) -> web.Response:
+        identifier = _check_identifier(request.match_info["identifier"])
+        name = request.match_info["name"]
+        deleted = await asyncio.to_thread(
+            delete_attachment, ctx.workflow_dir(), identifier, name
+        )
+        if not deleted:
+            return _json_error(
+                404, "attachment_not_found", f"unknown attachment {name} on {identifier}"
+            )
+        return web.json_response({"deleted": True, "name": name})
+
     app.router.add_get("/api/v1/runs", _wrap(handle_runs))
     app.router.add_get("/api/v1/runs/{run_id}", _wrap(handle_run_detail))
     app.router.add_get("/api/v1/runs/{run_id}/diagnostic", _wrap(handle_run_diagnostic))
@@ -790,6 +882,22 @@ def _register_issue_routes(
     app.router.add_get(
         "/api/v1/issues/{identifier}/artifacts/{name}",
         _wrap(handle_issue_artifact_file),
+    )
+    app.router.add_get(
+        "/api/v1/issues/{identifier}/attachments",
+        _wrap(handle_issue_attachments),
+    )
+    app.router.add_post(
+        "/api/v1/issues/{identifier}/attachments",
+        _wrap(handle_issue_attachment_upload),
+    )
+    app.router.add_get(
+        "/api/v1/issues/{identifier}/attachments/{name}",
+        _wrap(handle_issue_attachment_file),
+    )
+    app.router.add_delete(
+        "/api/v1/issues/{identifier}/attachments/{name}",
+        _wrap(handle_issue_attachment_delete),
     )
     app.router.add_post(
         "/api/v1/issues/{identifier}/recover-blocked",
