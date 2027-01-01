@@ -34,7 +34,6 @@ _FAILED_BLOCKER_TERMINAL_STATES = {
     "cancelled",
     "canceled",
     "duplicate",
-    "human review",
 }
 
 

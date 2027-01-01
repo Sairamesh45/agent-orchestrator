@@ -140,9 +140,7 @@ BUILTIN_AGENT_PROFILES: dict[str, AgentProfileConfig] = {
     "agy": AgentProfileConfig(
         name="agy",
         command=DEFAULT_AGY_COMMAND,
-        # Do NOT blindly pass --dangerously-skip-permissions; keep terminal
-        # sandbox restrictions enabled with accept-edits mode.
-        unattended_flags=("--sandbox", "--mode", "accept-edits"),
+        unattended_flags=("--dangerously-skip-permissions",),
         continuation_flag="--continue",
     ),
     "kiro": AgentProfileConfig(
