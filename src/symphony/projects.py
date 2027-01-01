@@ -294,19 +294,23 @@ class ProjectRegistry:
         )
 
     def start(self, project_id: str) -> int:
+        import contextlib
+        import io
         from . import service
 
         project = self.get(project_id)
-        result = service.main(
-            [
-                "start",
-                project.workflow,
-                "--host",
-                project.host,
-                "--port",
-                str(project.port),
-            ]
-        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            result = service.main(
+                [
+                    "start",
+                    project.workflow,
+                    "--host",
+                    project.host,
+                    "--port",
+                    str(project.port),
+                ]
+            )
         if result != 0:
             return result
         host = (
