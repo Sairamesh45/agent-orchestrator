@@ -41,6 +41,7 @@ RELEASE_CYCLE_AUTHORITY_VERSION = 6
 RUN_EXPLORER_VERSION = 7
 DURABLE_CONTINUATION_VERSION = 8
 PM_WORKSPACE_VERSION = 9
+TODO_WORKSPACE_VERSION = 10
 
 
 @dataclass(frozen=True)
@@ -852,6 +853,61 @@ def _migrate_009_pm_workspace(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
 
+def _migrate_010_todo_workspace(conn: sqlite3.Connection) -> None:
+    """Personal To-Do workspace projects, items, and subtasks."""
+    script = """
+        CREATE TABLE IF NOT EXISTS todo_projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            collapsed INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS todo_items (
+            todo_id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES todo_projects(project_id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            execution_instructions TEXT NOT NULL DEFAULT '',
+            priority INTEGER NOT NULL DEFAULT 1,
+            due_date TEXT,
+            completed INTEGER NOT NULL DEFAULT 0,
+            completed_at TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            linked_issue_id TEXT,
+            linked_issue_state TEXT,
+            execution_status TEXT NOT NULL DEFAULT 'Not Started',
+            submission_idempotency_key TEXT UNIQUE,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_todo_items_project_sort
+            ON todo_items(project_id, sort_order);
+        CREATE INDEX IF NOT EXISTS idx_todo_items_linked_issue
+            ON todo_items(linked_issue_id);
+
+        CREATE TABLE IF NOT EXISTS todo_subtasks (
+            subtask_id TEXT PRIMARY KEY,
+            todo_id TEXT NOT NULL REFERENCES todo_items(todo_id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_todo_subtasks_todo_sort
+            ON todo_subtasks(todo_id, sort_order);
+    """
+    for statement in script.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline_runs_and_issue_flags", _migrate_001_baseline),
     # The recorded name stays "governed_workflow_ledger" so existing
@@ -887,6 +943,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         PM_WORKSPACE_VERSION,
         "human_readable_pm_workspace",
         _migrate_009_pm_workspace,
+    ),
+    Migration(
+        TODO_WORKSPACE_VERSION,
+        "personal_todo_workspace",
+        _migrate_010_todo_workspace,
     ),
 )
 

@@ -153,6 +153,7 @@ from .project_routes import (
 )
 from .preview_routes import _register_preview_routes
 from .meta_routes import _register_meta_routes
+from .todo_routes import _register_todo_routes
 
 
 def register_web_routes(app: web.Application, orchestrator: Orchestrator) -> None:
@@ -179,4 +180,5 @@ def register_web_routes(app: web.Application, orchestrator: Orchestrator) -> Non
         if pm_static.is_dir():
             app.router.add_static("/static/pm/", pm_static, show_index=False)
     _register_project_routes(app, ctx)
+    _register_todo_routes(app, ctx, orchestrator)
     _register_meta_routes(app, ctx, orchestrator)

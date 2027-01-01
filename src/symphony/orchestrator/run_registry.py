@@ -21,6 +21,7 @@ from .diagnostics import (
 from .run_registry_base import _RunRegistryBase
 from .run_registry_pm import _PmRegistry
 from .run_registry_release import _ReleaseRegistry
+from .run_registry_todo import _TodoRegistry
 from .run_registry_records import (
     DEFAULT_LEASE_TTL as DEFAULT_LEASE_TTL,
     SQLITE_BUSY_TIMEOUT_S as SQLITE_BUSY_TIMEOUT_S,
@@ -57,7 +58,7 @@ from .run_registry_records import (
 _UNSET = object()
 
 
-class RunRegistry(_ReleaseRegistry, _PmRegistry, _RunRegistryBase):
+class RunRegistry(_ReleaseRegistry, _PmRegistry, _TodoRegistry, _RunRegistryBase):
     """Persist one active dispatch lease per issue in `.symphony/state.db`."""
 
     def acquire_run(
