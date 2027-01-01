@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 from aiohttp import web
@@ -123,6 +124,92 @@ def build_app(orchestrator: Orchestrator) -> web.Application:
             return _error_response(500, "confirm_done_failed", str(exc))
         return web.json_response(result)
 
+    async def handle_restore_workspace(request: web.Request) -> web.Response:
+        """Deterministically restore a missing ticket worktree from its git branch."""
+        import os
+        import shutil
+        import subprocess
+        from pathlib import Path
+        from .workflow.constants import SYMPHONY_BRANCH_PREFIX
+
+        identifier = (request.match_info.get("identifier") or "").strip()
+        if not identifier:
+            return _error_response(400, "invalid_identifier", "missing issue identifier")
+        cfg = orchestrator._workflow_state.current()
+        if cfg is None or orchestrator._workspace_manager is None:
+            return _error_response(503, "orchestrator_unavailable", "orchestrator not ready")
+        ws_path = orchestrator._workspace_manager.path_for(identifier)
+        branch = f"{SYMPHONY_BRANCH_PREFIX}{identifier}"
+        wf_path = getattr(orchestrator, "_workflow_path", None)
+        repo_root = Path(wf_path).resolve().parent if wf_path else Path.cwd()
+        if ws_path.is_dir():
+            return web.json_response(
+                {
+                    "identifier": identifier,
+                    "branch": branch,
+                    "path": str(ws_path),
+                    "restored": False,
+                    "status": "already_present",
+                }
+            )
+        check = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "rev-parse", "--verify", branch],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check.returncode != 0:
+            return _error_response(
+                404,
+                "branch_not_found",
+                f"no recoverable branch '{branch}' exists for {identifier}",
+            )
+        ws_path.parent.mkdir(parents=True, exist_ok=True)
+        add = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "worktree", "add", str(ws_path), branch],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if add.returncode != 0:
+            return _error_response(
+                409,
+                "restore_workspace_failed",
+                (add.stderr or add.stdout or "git worktree add failed").strip(),
+            )
+        board_root = cfg.tracker.board_root
+        if board_root is not None and board_root.is_dir():
+            link_target = ws_path / board_root.name
+            try:
+                if os.name == "nt":
+                    if link_target.exists() and not link_target.is_junction():
+                        shutil.rmtree(link_target)
+                    if not link_target.exists():
+                        await asyncio.to_thread(
+                            subprocess.run,
+                            ["cmd.exe", "/c", "mklink", "/J", str(link_target), str(board_root)],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                elif not link_target.exists():
+                    link_target.symlink_to(board_root)
+            except OSError:
+                pass
+        return web.json_response(
+            {
+                "identifier": identifier,
+                "branch": branch,
+                "path": str(ws_path),
+                "restored": True,
+                "status": "restored",
+            }
+        )
+
     async def handle_skip_document(request: web.Request) -> web.Response:
         identifier = request.match_info.get("identifier", "")
         changed, message = await orchestrator.skip_document(identifier)
@@ -212,7 +299,52 @@ def build_app(orchestrator: Orchestrator) -> web.Application:
     async def handle_health(_request: web.Request) -> web.Response:
         return web.json_response(orchestrator.health())
 
+    from pathlib import Path
+    from .notifications.telegram import TelegramConfig, TelegramService, load_env_file
+
+    tg_holder: dict[str, TelegramService | None] = {"service": None}
+
+    async def handle_telegram_status(request: web.Request) -> web.Response:
+        svc = tg_holder["service"]
+        if svc is None:
+            return web.json_response(
+                {
+                    "enabled": False,
+                    "running": False,
+                    "connected": False,
+                    "last_successful_poll_at": None,
+                    "last_notification_at": None,
+                    "last_error": None,
+                    "backoff_seconds": 0.0,
+                }
+            )
+        return web.json_response(svc.status())
+
+    async def _start_telegram(_app: web.Application) -> None:
+        wf_path = getattr(orchestrator, "_workflow_path", None)
+        project_dir = Path(wf_path).resolve().parent if wf_path else Path.cwd()
+        load_env_file(project_dir / ".env")
+        api_url = os.environ.get("SYMPHONY_API_URL", "http://127.0.0.1:19999")
+        cfg = TelegramConfig.from_env(
+            symphony_api_url=api_url,
+            state_path=project_dir / ".symphony" / "telegram_state.json",
+        )
+        if cfg is None:
+            return
+        svc = TelegramService(cfg)
+        if svc.start():
+            tg_holder["service"] = svc
+
+    async def _stop_telegram(_app: web.Application) -> None:
+        svc = tg_holder["service"]
+        if svc is not None:
+            await asyncio.to_thread(svc.stop, 3.0)
+            tg_holder["service"] = None
+
+    app.on_startup.append(_start_telegram)
+    app.on_cleanup.append(_stop_telegram)
     app.router.add_get("/api/v1/health", handle_health)
+    app.router.add_get("/api/v1/telegram", handle_telegram_status)
     app.router.add_get("/api/v1/state", handle_state)
     app.router.add_get("/api/v1/refresh", handle_method_not_allowed)
     app.router.add_post("/api/v1/refresh", handle_refresh)
@@ -224,6 +356,7 @@ def build_app(orchestrator: Orchestrator) -> web.Application:
     app.router.add_post("/api/v1/{identifier}/pause", handle_pause)
     app.router.add_post("/api/v1/{identifier}/resume", handle_resume)
     app.router.add_post("/api/v1/{identifier}/confirm-done", handle_confirm_done)
+    app.router.add_post("/api/v1/{identifier}/restore-workspace", handle_restore_workspace)
     app.router.add_post("/api/v1/{identifier}/recover-blocked", handle_recover_blocked)
     app.router.add_post("/api/v1/{identifier}/skip-document", handle_skip_document)
     # Deprecated alias — lane renamed Learn -> Document; old scripts keep working.
