@@ -421,5 +421,152 @@ def test_console_ui_contains_todo_workspace_contract() -> None:
         assert view in js
     assert "Send to Board" in js
     assert "/api/v1/todos" in js
+    assert "new-task-project" in js
+    assert "browse-proj-path-btn" in js
+    assert "new-task-files" in js
+    assert "side-attach-files" in js
+    assert "board-project-select" in js
+    assert "start-board-project-btn" in js
+    assert "captureTaskFormDraft" in js
+    assert "/api/v1/projects/browse-folder" in js
     assert ".todo-group" in css
     assert ".todo-item" in css
+
+
+@pytest.mark.asyncio
+async def test_issue_attachments_upload_download_and_delete(
+    client: TestClient, workspace: tuple[Path, WorkflowState, _StubOrchestrator]
+) -> None:
+    import base64
+
+    _, wf_state, _ = workspace
+    created = await (
+        await client.post(
+            "/api/v1/issues",
+            json={"title": "Review spec PDF", "description": "Check attached spec"},
+        )
+    ).json()
+    issue_id = created["identifier"]
+
+    pdf_bytes = b"%PDF-1.4\n%test\n"
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    up = await client.post(
+        f"/api/v1/issues/{issue_id}/attachments",
+        json={
+            "files": [
+                {
+                    "name": "spec.pdf",
+                    "content_type": "application/pdf",
+                    "data_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+                },
+                {
+                    "name": "mockup.png",
+                    "content_type": "image/png",
+                    "data_base64": base64.b64encode(png_bytes).decode("ascii"),
+                },
+            ]
+        },
+    )
+    assert up.status == 201
+    up_body = await up.json()
+    assert len(up_body["attachments"]) == 2
+
+    # Issue detail includes attachments and ticket description records them
+    detail = await (await client.get(f"/api/v1/issues/{issue_id}")).json()
+    assert len(detail["attachments"]) == 2
+    assert "## Attachments" in detail["description"]
+    assert "spec.pdf" in detail["description"]
+
+    # Download returns raw bytes with nosniff + sandbox CSP
+    dl = await client.get(f"/api/v1/issues/{issue_id}/attachments/spec.pdf")
+    assert dl.status == 200
+    assert await dl.read() == pdf_bytes
+    assert dl.headers.get("X-Content-Type-Options") == "nosniff"
+    assert "default-src 'none'" in dl.headers.get("Content-Security-Policy", "")
+
+    # Delete removes attachment
+    del_res = await client.delete(f"/api/v1/issues/{issue_id}/attachments/spec.pdf")
+    assert del_res.status == 200
+    dl_after = await client.get(f"/api/v1/issues/{issue_id}/attachments/spec.pdf")
+    assert dl_after.status == 404
+
+
+@pytest.mark.asyncio
+async def test_create_issue_in_selected_registered_project(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    from symphony.projects import Project, ProjectRegistry
+
+    target_dir = tmp_path / "external_proj"
+    target_dir.mkdir()
+    (target_dir / "kanban").mkdir()
+    (target_dir / "prompts" / "stages").mkdir(parents=True)
+    (target_dir / "prompts" / "stages" / "todo.md").write_text("todo", encoding="utf-8")
+    (target_dir / "prompts" / "stages" / "in-progress.md").write_text("ip", encoding="utf-8")
+    wf = target_dir / "WORKFLOW.md"
+    wf.write_text(WORKFLOW_TEXT, encoding="utf-8")
+
+    proj = Project(
+        id="ext-1",
+        name="External App",
+        git_repo=str(target_dir),
+        workflow=str(wf),
+        host="127.0.0.1",
+        port=10055,
+    )
+    monkeypatch.setattr(ProjectRegistry, "get", lambda self, pid: proj if pid == "ext-1" else (_ for _ in ()).throw(KeyError(pid)))
+
+    res = await client.post(
+        "/api/v1/projects/ext-1/issues",
+        json={
+            "title": "Build external feature",
+            "description": "See attached doc",
+            "state": "Todo",
+            "files": [
+                {
+                    "name": "notes.txt",
+                    "content_type": "text/plain",
+                    "data_base64": base64.b64encode(b"hello notes").decode("ascii"),
+                }
+            ],
+        },
+    )
+    assert res.status == 201
+    data = await res.json()
+    assert data["project_id"] == "ext-1"
+    assert data["project_name"] == "External App"
+    assert len(data["attachments"]) == 1
+    assert (target_dir / "kanban" / f"{data['identifier']}.md").is_file()
+    assert (
+        target_dir / ".symphony" / "attachments" / data["identifier"] / "files" / "notes.txt"
+    ).read_bytes() == b"hello notes"
+
+    # Multi-project board listing, detail, patch, and attachment download/delete
+    board_res = await client.get("/api/v1/projects/ext-1/board")
+    assert board_res.status == 200
+    board_data = await board_res.json()
+    assert any(i["identifier"] == data["identifier"] for i in board_data["issues"])
+
+    det_res = await client.get(f"/api/v1/projects/ext-1/issues/{data['identifier']}")
+    assert det_res.status == 200
+    det_data = await det_res.json()
+    assert det_data["attachments"][0]["url"].startswith("/api/v1/projects/ext-1/issues/")
+
+    patch_res = await client.patch(
+        f"/api/v1/projects/ext-1/issues/{data['identifier']}",
+        json={"state": "In Progress"},
+    )
+    assert patch_res.status == 200
+
+    att_dl = await client.get(det_data["attachments"][0]["url"])
+    assert att_dl.status == 200
+    assert await att_dl.read() == b"hello notes"
+
+    att_del = await client.delete(det_data["attachments"][0]["url"])
+    assert att_del.status == 200
+
+    # Delete task from external project board
+    task_del = await client.delete(f"/api/v1/projects/ext-1/issues/{data['identifier']}")
+    assert task_del.status == 200
+    assert not (target_dir / "kanban" / f"{data['identifier']}.md").exists()

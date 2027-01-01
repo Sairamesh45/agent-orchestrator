@@ -147,6 +147,20 @@ aside.open { visibility:visible; transform:none }aside h2 { margin:1.5rem 0 .5re
 .subtask-row span { flex:1; min-width:0 }
 .subtask-row button { min-height:1.7rem; padding:.1rem .45rem; font-size:.75rem }
 .subtask-add { display:flex; gap:.5rem; margin-top:.4rem }
+.full-span { grid-column:1/-1 }
+.proj-picker-row { display:flex; gap:.5rem; align-items:center }
+.proj-picker-row select { flex:1; min-width:0 }
+.proj-picker-row button { flex:none; white-space:nowrap }
+.proj-create-box { grid-column:1/-1; display:grid; grid-template-columns:1fr; gap:.65rem; padding:.85rem; background:var(--s2); border:1px solid var(--l); border-radius:.5rem }
+.proj-path-row { display:flex; gap:.5rem; align-items:center }
+.proj-path-row input { flex:1; min-width:0 }
+.file-chips { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.45rem }
+.file-chip { display:inline-flex; align-items:center; gap:.4rem; padding:.2rem .55rem; background:var(--s2); border:1px solid var(--l); border-radius:.4rem; font-size:.8rem }
+.file-chip button { min-height:1.4rem; padding:0 .35rem; border:0; background:transparent; font-size:.85rem }
+.attach-list { display:flex; flex-direction:column; gap:.35rem; margin:.5rem 0 }
+.attach-row { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.4rem .6rem; border:1px solid var(--l); border-radius:.4rem; font-size:.85rem }
+.attach-row a { color:var(--a); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.attach-row a:hover { text-decoration:underline }
 @media(max-width:52rem) {
  .todo-quick { grid-template-columns:1fr 1fr }
  .todo-quick input[type=text] { grid-column:1/-1 }

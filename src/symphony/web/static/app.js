@@ -32,6 +32,13 @@
     stats: null,
     runs: [],
     health: null,
+    projects: { projects: [], current: null },
+    selectedProjectId: '__current__',
+    boardProjectId: '__current__',
+    projectBoards: {},
+    showCreateProjectInTask: false,
+    pendingFiles: [],
+    taskFormDraft: null,
     todos: { projects: [], items: [], summary: { total: 0, completed: 0, percent: 0, today_total: 0, today_completed: 0, today_percent: 0, by_project: {} }, loading: true, error: null },
     todoView: 'all',
     todoQuery: '',
@@ -146,9 +153,29 @@
     }
   }
 
+  async function loadProjectBoard(projectId) {
+    if (!projectId || projectId === '__current__') return null;
+    try {
+      const data = await apiJson(`/api/v1/projects/${encodeURIComponent(projectId)}/board`);
+      const normalized = {
+        board: data.board || {},
+        columns: (data.columns || []).map((c) => c.name),
+        issues: data.issues || [],
+        live: data.live || {},
+      };
+      state.projectBoards[projectId] = normalized;
+      return normalized;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function loadAll() {
     try {
-      const [health, board, liveState, providers, telegram, stats, runs, todosRes] = await Promise.all([
+      const extraBoardIds = new Set();
+      if (state.boardProjectId && state.boardProjectId !== '__current__') extraBoardIds.add(state.boardProjectId);
+      if (state.selectedProjectId && state.selectedProjectId !== '__current__') extraBoardIds.add(state.selectedProjectId);
+      const [health, board, liveState, providers, telegram, stats, runs, projectsRes, todosRes] = await Promise.all([
         apiJson('/api/v1/health').catch(() => null),
         apiJson('/api/v1/board').catch(() => ({ board: { columns: [] }, issues: [] })),
         apiJson('/api/v1/state').catch(() => ({ running: [], retrying: [], counts: { running: 0, retrying: 0 }, codex_totals: {} })),
@@ -156,18 +183,22 @@
         apiJson('/api/v1/telegram').catch(() => ({ enabled: false, connected: false })),
         apiJson('/api/v1/stats?days=7').catch(() => null),
         apiJson('/api/v1/runs?limit=25').catch(() => ({ runs: [] })),
+        apiJson('/api/v1/projects').catch(() => ({ projects: [], current: null })),
         apiJson('/api/v1/todos').then((d) => ({ ok: true, data: d })).catch((e) => ({ ok: false, error: e.message })),
       ]);
+      await Promise.all(Array.from(extraBoardIds).map((pid) => loadProjectBoard(pid)));
       state.health = health;
       state.board = {
         columns: (board.columns || []).map(column => column.name),
         issues: board.issues || [],
+        live: board.live || {},
       };
       state.liveState = liveState;
       state.providers = providers;
       state.telegram = telegram;
       state.stats = stats;
       state.runs = runs.runs || [];
+      state.projects = projectsRes || { projects: [], current: null };
       if (todosRes.ok) {
         const d = todosRes.data || {};
         state.todos = {
@@ -358,14 +389,35 @@
     },
 
     Board: () => {
-      const cols = state.board.columns;
-      const issues = state.board.issues;
+      const curProj = state.projects && state.projects.current;
+      const regProjs = (state.projects && state.projects.projects) || [];
+      const curLabel = curProj ? `${curProj.name} (current)` : 'Current workspace';
+      const boardProjOpts = `<option value="__current__" ${state.boardProjectId === '__current__' ? 'selected' : ''}>${esc(curLabel)}</option>`
+        + regProjs.filter((p) => !curProj || p.id !== curProj.id).map((p) => `<option value="${esc(p.id)}" ${state.boardProjectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+
+      const activeBoard = (state.boardProjectId !== '__current__' && state.projectBoards[state.boardProjectId]) || state.board;
+      const cols = activeBoard.columns || [];
+      const issues = activeBoard.issues || [];
+      const liveMap = activeBoard.live || {};
+      const projMeta = state.boardProjectId !== '__current__'
+        ? regProjs.find((p) => p.id === state.boardProjectId)
+        : null;
+      const isProjRunning = projMeta ? Boolean(projMeta.running) : true;
+      const projStatusHtml = projMeta
+        ? `<span class="todo-pill ${isProjRunning ? 'exec-completed' : 'exec-failed'}">${isProjRunning ? 'Running' : 'Stopped'}</span>`
+          + (!isProjRunning ? `<button type="button" class="p" id="start-board-project-btn" data-project-id="${esc(projMeta.id)}">Start orchestrator</button>` : `<a class="todo-pill" href="${esc(projMeta.url)}" target="_blank" rel="noopener">Open standalone</a>`)
+        : '';
+
       if (!cols.length) return '<p class="m">Board unavailable. Check the connection and select Refresh.</p>';
       const showEmpty = state.showEmptyStages || !issues.length;
       return `<div class="stage-index">
-        <div class="board-tools"><input type="search" id="board-query" placeholder="Filter tickets…" aria-label="Filter board tickets">
-        <output id="board-count"></output>
-        <label><input type="checkbox" id="empty-stages" ${showEmpty ? 'checked' : ''} ${!issues.length ? 'disabled' : ''}> Show empty stages</label></div>
+        <div class="board-tools">
+          <select id="board-project-select" aria-label="Board project" style="width:auto;min-height:2.4rem">${boardProjOpts}</select>
+          ${projStatusHtml}
+          <input type="search" id="board-query" placeholder="Filter tickets…" aria-label="Filter board tickets">
+          <output id="board-count"></output>
+          <label><input type="checkbox" id="empty-stages" ${showEmpty ? 'checked' : ''} ${!issues.length ? 'disabled' : ''}> Show empty stages</label>
+        </div>
         <div class="lane-strip" tabindex="0" role="region" aria-label="Workflow lanes">${cols.map((colName) => {
         const colIssues = issues.filter((i) => String(i.state || '').toLowerCase() === String(colName).toLowerCase());
         if (!colIssues.length && !showEmpty) return '';
@@ -376,8 +428,18 @@
             const pr = priorityLabel(i.priority);
             const pf = PROFILES[profileOf(i)]?.label || 'Standard';
             const ai = i.agent_kind || 'default';
+            const lv = liveMap[i.identifier];
+            let liveBadge = '';
+            if (lv && lv.status === 'running') {
+              liveBadge = `<span class="todo-pill exec-executing">● Running${lv.turn_count ? ` · turn ${lv.turn_count}` : ''}</span>`;
+            } else if (lv && lv.paused) {
+              liveBadge = `<span class="todo-pill exec-failed">⏸ Paused</span>`;
+            } else if (lv && lv.status === 'retrying') {
+              liveBadge = `<span class="todo-pill exec-awaiting">↻ Retrying</span>`;
+            }
             return `<button class="card task-line" type="button" draggable="true" data-id="${esc(i.identifier)}">
               <span class="task-name"><code>${esc(i.identifier)}</code><strong>${esc(i.title)}</strong></span>
+              ${liveBadge}
               ${i.description ? `<span class="task-summary">${esc(i.description.split('\n')[0])}</span>` : ''}
               <span class="task-agent">${esc(ai)} · ${esc(pf)}</span>
               <span class="task-priority ${pr}">${pr} priority</span>
@@ -511,23 +573,71 @@
     'New Task': () => {
       const rec = state.providers.recommended_auto_provider || 'codex';
       const draft = state.todoDraft;
-      const dTitle = draft ? draft.title : '';
-      const dDesc = draft ? draft.description : '';
-      const dPrio = draft ? Number(draft.priority ?? 1) : 1;
-      const opts = state.board.issues.map((i) => `<option value="${esc(i.identifier)}">${esc(i.identifier)} — ${esc(i.title)}</option>`).join('');
-      const states = state.board.columns.map((c) => `<option value="${esc(c)}" ${c === 'In Progress' ? 'selected' : ''}>${esc(c)}</option>`).join('');
+      const fd = state.taskFormDraft || {};
+      const dTitle = fd.title !== undefined ? fd.title : (draft ? draft.title : '');
+      const dDesc = fd.description !== undefined ? fd.description : (draft ? draft.description : '');
+      const dPrio = fd.priority !== undefined ? Number(fd.priority) : (draft ? Number(draft.priority ?? 1) : 1);
+      const dAgent = fd.agent_kind || 'auto';
+      const dProfile = fd.profile || 'standard';
+      const dBlocked = fd.blocked_by || '';
+
+      const targetBoard = (state.selectedProjectId !== '__current__' && state.projectBoards[state.selectedProjectId]) || state.board;
+      const targetCols = targetBoard.columns || [];
+      const targetIssues = targetBoard.issues || [];
+      const defaultLane = fd.state && targetCols.includes(fd.state)
+        ? fd.state
+        : (targetCols.includes('In Progress') ? 'In Progress' : (targetCols[0] || 'Todo'));
+
+      const opts = targetIssues.map((i) => `<option value="${esc(i.identifier)}" ${dBlocked === i.identifier ? 'selected' : ''}>${esc(i.identifier)} — ${esc(i.title)}</option>`).join('');
+      const states = targetCols.map((c) => `<option value="${esc(c)}" ${c === defaultLane ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+      const curProj = state.projects && state.projects.current;
+      const regProjs = (state.projects && state.projects.projects) || [];
+      const curLabel = curProj ? `${curProj.name} (current)` : 'Current workspace';
+      const projOpts = `<option value="__current__" ${state.selectedProjectId === '__current__' ? 'selected' : ''}>${esc(curLabel)}</option>`
+        + regProjs.filter((p) => !curProj || p.id !== curProj.id).map((p) => `<option value="${esc(p.id)}" ${state.selectedProjectId === p.id ? 'selected' : ''}>${esc(p.name)} — ${esc(p.repo_path)}</option>`).join('');
+
+      const createProjBox = state.showCreateProjectInTask
+        ? `<div class="proj-create-box">
+            <strong>Create new project</strong>
+            <label>Project name<input type="text" id="new-proj-name-input" placeholder="e.g. Fitness Tracker" /></label>
+            <label>Folder location
+              <div class="proj-path-row">
+                <input type="text" id="new-proj-path-input" placeholder="e.g. C:\\Projects\\fitness-tracker" />
+                <button type="button" id="browse-proj-path-btn">Browse…</button>
+              </div>
+            </label>
+            <div class="actions" style="margin:0">
+              <button type="button" class="p" id="create-proj-submit-btn">Create &amp; select</button>
+              <button type="button" id="cancel-create-proj-btn">Cancel</button>
+            </div>
+          </div>`
+        : '';
+
+      const fileChips = (state.pendingFiles || []).map((f, idx) => {
+        const kb = Math.max(1, Math.round((f.size_bytes || 0) / 1024));
+        return `<span class="file-chip">${esc(f.name)} (${kb} KB)<button type="button" data-remove-pending-file="${idx}" aria-label="Remove ${esc(f.name)}">×</button></span>`;
+      }).join('');
+
       const banner = draft
         ? `<div class="todo-banner"><span>Sending personal To-Do to Kanban Board${draft.projectName ? ` · Project: <b>${esc(draft.projectName)}</b>` : ''}</span><button type="button" id="cancel-todo-draft">Clear link</button></div>`
         : '';
       return `<form id="new-task-form">
         ${banner}
+        <label class="full-span">Project
+          <div class="proj-picker-row">
+            <select name="target_project_id" id="new-task-project">${projOpts}</select>
+            <button type="button" id="toggle-create-project">${state.showCreateProjectInTask ? 'Hide' : '＋ New project'}</button>
+          </div>
+        </label>
+        ${createProjBox}
         <label>Title<input name="title" required value="${esc(dTitle)}" placeholder="e.g. Build REST endpoint for invoices" /></label>
         <label>Prompt / Description<textarea name="description" required placeholder="Describe what to build, acceptance criteria, and any constraints.">${esc(dDesc)}</textarea></label>
         <label>AI provider
           <select name="agent_kind">
-            <option value="auto">Automatic (currently recommends: ${esc(rec)})</option>
-            <option value="codex">Codex CLI</option>
-            <option value="agy">Antigravity CLI (agy)</option>
+            <option value="auto" ${dAgent === 'auto' ? 'selected' : ''}>Automatic (currently recommends: ${esc(rec)})</option>
+            <option value="codex" ${dAgent === 'codex' ? 'selected' : ''}>Codex CLI</option>
+            <option value="agy" ${dAgent === 'agy' ? 'selected' : ''}>Antigravity CLI (agy)</option>
           </select>
         </label>
         <label>Initial lane<select name="state">${states}</select></label>
@@ -541,10 +651,14 @@
         <label>Depends on (optional)<select name="blocked_by"><option value="">None</option>${opts}</select></label>
         <label>Execution profile
           <select name="profile">
-            <option value="simple">Simple: 3 turns, 3 min, Low reasoning</option>
-            <option value="standard" selected>Standard (default): 5 turns, 10 min, Medium reasoning</option>
-            <option value="complex">Complex: 15 turns, 30 min, High reasoning</option>
+            <option value="simple" ${dProfile === 'simple' ? 'selected' : ''}>Simple: 3 turns, 3 min, Low reasoning</option>
+            <option value="standard" ${dProfile === 'standard' ? 'selected' : ''}>Standard (default): 5 turns, 10 min, Medium reasoning</option>
+            <option value="complex" ${dProfile === 'complex' ? 'selected' : ''}>Complex: 15 turns, 30 min, High reasoning</option>
           </select>
+        </label>
+        <label class="full-span">Attachments (PDFs, docs, images)
+          <input type="file" id="new-task-files" multiple accept=".pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.json,.png,.jpg,.jpeg,.webp,.gif,.svg" />
+          ${fileChips ? `<div class="file-chips">${fileChips}</div>` : ''}
         </label>
         <button class="p" type="submit">${draft ? 'Send to Board' : 'Create task'}</button>
       </form>`;
@@ -637,7 +751,7 @@
     filterTickets();
   });
 
-  function render() {
+  function render(force = false) {
     const nav = $('#nav');
     nav.innerHTML =
       `<button type="button" id="collapse-nav" aria-label="Collapse sidebar"><b>≡</b><span>Symphony</span></button>` +
@@ -661,7 +775,7 @@
           if (searchFocused) $('#board-query').focus();
         }
       }
-    } else if (changedPage || state.page !== 'New Task') {
+    } else if (force || changedPage || state.page !== 'New Task') {
       const active = document.activeElement;
       const skipTodoPollRender =
         state.page === 'To-Do' &&
@@ -712,6 +826,8 @@
         `## Checklist\n` + subs.map((s) => `- [${s.completed ? 'x' : ' '}] ${s.title}`).join('\n')
       );
     }
+    state.selectedProjectId = '__current__';
+    state.taskFormDraft = null;
     state.todoDraft = {
       todo_id: item.todo_id,
       title: item.title,
@@ -780,50 +896,124 @@
     `;
   }
 
-  async function openDetail(id) {
+  async function openDetail(id, opts = {}) {
     state.openId = id;
+    const keepScroll = Boolean(opts && opts.keepScroll);
+    const projId = (opts && opts.projectId) || (state.page === 'Board' ? state.boardProjectId : '__current__') || '__current__';
+    const isExtProj = projId !== '__current__';
     const side = $('#side');
+    const prevScroll = keepScroll ? side.scrollTop : 0;
     side.classList.add('open');
-    side.innerHTML = '<p class="m">Loading…</p>';
+    if (!keepScroll) {
+      side.innerHTML = '<p class="m">Loading…</p>';
+    }
     try {
-      const d = await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`);
+      const detailUrl = isExtProj
+        ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}`
+        : `/api/v1/issues/${encodeURIComponent(id)}`;
+      const d = await apiJson(detailUrl);
       const pfKey = profileOf(d);
       const pf = PROFILES[pfKey] || PROFILES.standard;
       const stLower = String(d.state || '').toLowerCase();
       const acts = [];
-      if (stLower === 'human review') {
-        acts.push(`<button class="p" data-act="approve" data-id="${esc(id)}">Approve &amp; ship</button>`);
-        acts.push(`<button data-act="changes" data-id="${esc(id)}">Request changes</button>`);
+      if (isExtProj) {
+        if (stLower === 'human review') {
+          acts.push(`<button class="p" data-act="approve" data-id="${esc(id)}" data-project-id="${esc(projId)}">Approve &amp; ship</button>`);
+          acts.push(`<button data-act="changes" data-id="${esc(id)}" data-project-id="${esc(projId)}">Request changes</button>`);
+        }
+        if (d.live && d.live.status === 'running') {
+          acts.push(`<button class="d" data-act="pause" data-id="${esc(id)}" data-project-id="${esc(projId)}">Pause</button>`);
+        }
+        if ((d.live && (d.live.paused || d.live.status === 'retrying')) || stLower === 'blocked' || stLower === 'failed') {
+          acts.push(`<button class="p" data-act="resume" data-id="${esc(id)}" data-project-id="${esc(projId)}">Resume</button>`);
+        }
+      } else {
+        if (stLower === 'human review') {
+          acts.push(`<button class="p" data-act="approve" data-id="${esc(id)}">Approve &amp; ship</button>`);
+          acts.push(`<button data-act="changes" data-id="${esc(id)}">Request changes</button>`);
+        }
+        if (stLower === 'in progress') {
+          acts.push(`<button class="d" data-act="pause" data-id="${esc(id)}">Pause</button>`);
+        }
+        if (stLower === 'blocked' || stLower === 'failed' || (d.live && d.live.paused)) {
+          acts.push(`<button class="p" data-act="resume" data-id="${esc(id)}">Resume</button>`);
+        }
+        acts.push(`<button data-act="restore" data-id="${esc(id)}">Restore workspace</button>`);
       }
-      if (stLower === 'in progress') {
-        acts.push(`<button class="d" data-act="pause" data-id="${esc(id)}">Pause</button>`);
-      }
-      if (stLower === 'blocked' || stLower === 'failed' || (d.live && d.live.paused)) {
-        acts.push(`<button class="p" data-act="resume" data-id="${esc(id)}">Resume</button>`);
-      }
-      acts.push(`<button data-act="restore" data-id="${esc(id)}">Restore workspace</button>`);
+      acts.push(`<button class="d" data-act="delete" data-id="${esc(id)}" data-project-id="${esc(projId)}">Delete task</button>`);
 
-      const runsForTask = (state.runs || []).filter((r) => r.identifier === id);
+      const runsForTask = Array.isArray(d.runs) ? d.runs : (!isExtProj ? (state.runs || []).filter((r) => r.identifier === id) : []);
       const lastRun = runsForTask[0] || null;
-      const tokText = lastRun && lastRun.total_tokens > 0 ? fmtNum(lastRun.total_tokens) : 'Unavailable';
+      const rawTok = lastRun ? (lastRun.tokens && typeof lastRun.tokens.total === 'number' ? lastRun.tokens.total : lastRun.total_tokens) : null;
+      const tokText = typeof rawTok === 'number' && rawTok > 0 ? fmtNum(rawTok) : (d.live && d.live.tokens && d.live.tokens.total_tokens > 0 ? fmtNum(d.live.tokens.total_tokens) : 'Unavailable');
 
-      side.innerHTML = `
+      let execLabel = 'Not running';
+      if (d.live && d.live.status === 'running') {
+        execLabel = `<span class="ok">● Running</span>${d.live.turn_count ? ` · turn ${d.live.turn_count}` : ''}`;
+      } else if (d.live && d.live.paused) {
+        execLabel = `<span class="d">⏸ Paused</span>`;
+      } else if (d.live && d.live.status === 'retrying') {
+        execLabel = `<span class="Medium">↻ Retrying (attempt ${d.live.attempt || 1})</span>`;
+      } else if (stLower === 'done') {
+        execLabel = `<span class="ok">Completed</span>`;
+      } else if (d.scheduling && d.scheduling.node && d.scheduling.node.decision && d.scheduling.node.decision.reason) {
+        const blockers = (d.blocked_by || []).map((b) => `${b.identifier} (${b.state})`).join(', ');
+        execLabel = `<span class="Medium">${esc(d.scheduling.node.decision.reason)}${blockers ? `: ${esc(blockers)}` : ''}</span>`;
+      }
+      const errText = (lastRun && lastRun.failure_message) || (d.live && d.live.error) || '';
+      if (errText.includes('turn_timeout') && pfKey !== 'complex') {
+        acts.push(`<button type="button" class="p" data-act="upgrade-resume" data-id="${esc(id)}" data-project-id="${esc(projId)}">Use Complex (30m) &amp; Resume</button>`);
+      }
+      const attachments = d.attachments || [];
+      const attachHtml = attachments.length
+        ? `<div class="attach-list">${attachments.map((a) => {
+            const kb = Math.max(1, Math.round((a.size_bytes || 0) / 1024));
+            return `<div class="attach-row">
+              <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.name)} (${kb} KB)</a>
+              <button type="button" class="d" data-del-attachment="${esc(a.name)}" data-id="${esc(id)}" data-project-id="${esc(projId)}">×</button>
+            </div>`;
+          }).join('')}</div>`
+        : '<p class="m">No attachments yet.</p>';
+
+      const artifacts = d.artifacts || [];
+      const artifactHtml = artifacts.length
+        ? `<div class="attach-list" style="margin-top:.5rem">${artifacts.map((a) => {
+            const kb = Math.max(1, Math.round((a.size_bytes || 0) / 1024));
+            return `<div class="attach-row">
+              <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title || a.name)} (${kb} KB)</a>
+            </div>`;
+          }).join('')}</div>`
+        : '';
+
+      const nextHtml = `
         <button type="button" id="close-side">Close</button>
         <h2><code>${esc(d.identifier)}</code> ${esc(d.title)}</h2>
-        <p>${dot(d.state)}${esc(d.state)} · ${esc(d.agent_kind || 'default')} · ${esc(pf.label)} profile</p>
-        <div class="actions">${acts.join('')}</div>
+        <p>${dot(d.state)}${esc(d.state)} · ${esc(d.agent_kind || 'default')} · ${esc(pf.label)} profile${d.project_name ? ` · ${esc(d.project_name)}` : ''}</p>
+        ${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}
         <h2>Description</h2>
         <pre>${esc(d.description || 'No description.')}</pre>
+        <h2>Attachments</h2>
+        ${attachHtml}
+        <label style="margin-top:.4rem">Attach files (PDFs, docs, images)<input type="file" id="side-attach-files" data-id="${esc(id)}" data-project-id="${esc(projId)}" multiple accept=".pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.json,.png,.jpg,.jpeg,.webp,.gif,.svg" /></label>
         <h2>Budget &amp; Telemetry</h2>
+        ${row('Execution status', execLabel)}
         ${row('Profile ceiling', `${pf.turns} turns / ${pf.mins} min / ${pf.effort}`)}
         ${row('Last run status', esc(lastRun ? lastRun.status : 'Not started'))}
         ${row('Tokens', tokText)}
         <h2>Workspace &amp; Artifacts</h2>
-        ${row('Workspace path', `~/symphony_workspaces/personal/${esc(d.identifier)}`)}
         ${row('Git branch', `symphony/${esc(d.identifier)}`)}
         ${lastRun && lastRun.commit_sha ? row('Commit', esc(lastRun.commit_sha.slice(0, 8))) : ''}
-        ${lastRun && lastRun.failure_message ? `<h2>Last Error</h2><pre class="d">${esc(lastRun.failure_message)}</pre>` : ''}
+        ${artifactHtml}
+        ${errText ? `<h2>Last Error</h2><pre class="d">${esc(errText)}</pre>` : ''}
       `;
+      if (!keepScroll || side.innerHTML !== nextHtml) {
+        side.innerHTML = nextHtml;
+      }
+      if (keepScroll) {
+        side.scrollTop = prevScroll;
+      } else {
+        side.scrollTop = 0;
+      }
     } catch (err) {
       side.innerHTML = `<button type="button" id="close-side">Close</button><p class="d">${esc(err.message)}</p>`;
     }
@@ -843,14 +1033,108 @@
     }
     if (e.target.closest('#new-task-btn')) {
       state.todoDraft = null;
+      state.taskFormDraft = null;
+      state.selectedProjectId = state.boardProjectId || '__current__';
       state.page = 'New Task';
       closeSide();
-      render();
+      if (state.selectedProjectId !== '__current__') {
+        await loadProjectBoard(state.selectedProjectId);
+      }
+      render(true);
+      return;
+    }
+    if (e.target.closest('#start-board-project-btn')) {
+      const btn = e.target.closest('#start-board-project-btn');
+      const pid = btn.dataset.projectId;
+      btn.disabled = true;
+      try {
+        await apiJson(`/api/v1/projects/${encodeURIComponent(pid)}/open`, { method: 'POST', body: '{}' });
+        toast('Orchestrator started');
+        await loadAll();
+      } catch (err) {
+        toast(`Start failed: ${err.message}`);
+        btn.disabled = false;
+      }
       return;
     }
     if (e.target.closest('#cancel-todo-draft')) {
       state.todoDraft = null;
       render();
+      return;
+    }
+    if (e.target.closest('#toggle-create-project') || e.target.closest('#cancel-create-proj-btn')) {
+      state.showCreateProjectInTask = !state.showCreateProjectInTask;
+      render(true);
+      return;
+    }
+    if (e.target.closest('#browse-proj-path-btn')) {
+      const btn = e.target.closest('#browse-proj-path-btn');
+      btn.disabled = true;
+      try {
+        const res = await apiJson('/api/v1/projects/browse-folder', { method: 'POST' });
+        if (res.path && $('#new-proj-path-input')) {
+          $('#new-proj-path-input').value = res.path;
+        }
+      } catch (err) {
+        toast(`Browse failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (e.target.closest('#create-proj-submit-btn')) {
+      const btn = e.target.closest('#create-proj-submit-btn');
+      const name = ($('#new-proj-name-input')?.value || '').trim();
+      const path = ($('#new-proj-path-input')?.value || '').trim();
+      if (!name || !path) {
+        toast('Project name and folder location are required');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const created = await apiJson('/api/v1/projects', {
+          method: 'POST',
+          body: JSON.stringify({ name, path }),
+        });
+        const newProj = created.project;
+        state.showCreateProjectInTask = false;
+        if (newProj && newProj.id) {
+          state.selectedProjectId = newProj.id;
+          await loadProjectBoard(newProj.id);
+        }
+        toast(`Project "${name}" ready`);
+        await loadAll();
+        render(true);
+      } catch (err) {
+        toast(`Project setup failed: ${err.message}`);
+        btn.disabled = false;
+      }
+      return;
+    }
+    const removePendingBtn = e.target.closest('[data-remove-pending-file]');
+    if (removePendingBtn) {
+      const idx = Number(removePendingBtn.dataset.removePendingFile);
+      if (Number.isInteger(idx) && idx >= 0) {
+        state.pendingFiles.splice(idx, 1);
+        render(true);
+      }
+      return;
+    }
+    const delAttachBtn = e.target.closest('[data-del-attachment]');
+    if (delAttachBtn) {
+      const issueId = delAttachBtn.dataset.id;
+      const projId = delAttachBtn.dataset.projectId || '__current__';
+      const name = delAttachBtn.dataset.delAttachment;
+      const delUrl = projId !== '__current__'
+        ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(issueId)}/attachments/${encodeURIComponent(name)}`
+        : `/api/v1/issues/${encodeURIComponent(issueId)}/attachments/${encodeURIComponent(name)}`;
+      try {
+        await apiJson(delUrl, { method: 'DELETE' });
+        toast(`Removed ${name}`);
+        openDetail(issueId, { projectId: projId });
+      } catch (err) {
+        toast(`Delete failed: ${err.message}`);
+      }
       return;
     }
     if (e.target.closest('#todo-retry-load')) {
@@ -995,20 +1279,78 @@
     if (actBtn) {
       const id = actBtn.dataset.id;
       const act = actBtn.dataset.act;
+      const projId = actBtn.dataset.projectId || '__current__';
+      if (act === 'delete') {
+        if (actBtn.textContent !== 'Confirm delete') {
+          actBtn.textContent = 'Confirm delete';
+          setTimeout(() => { if (actBtn.isConnected && actBtn.textContent === 'Confirm delete') actBtn.textContent = 'Delete task'; }, 4000);
+          return;
+        }
+        actBtn.disabled = true;
+        try {
+          const delUrl = projId !== '__current__'
+            ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}`
+            : `/api/v1/issues/${encodeURIComponent(id)}`;
+          await apiJson(delUrl, { method: 'DELETE' });
+          closeSide();
+          toast(`Deleted ${id}`);
+          await loadAll();
+        } catch (err) {
+          toast(`Delete failed: ${err.message}`);
+          actBtn.disabled = false;
+          actBtn.textContent = 'Delete task';
+        }
+        return;
+      }
       actBtn.disabled = true;
       try {
         if (act === 'approve') {
-          await apiJson(`/api/v1/${encodeURIComponent(id)}/confirm-done`, { method: 'POST' });
+          const url = projId !== '__current__'
+            ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}/confirm-done`
+            : `/api/v1/${encodeURIComponent(id)}/confirm-done`;
+          await apiJson(url, { method: 'POST', body: '{}' });
           toast(`Approved ${id}`);
         } else if (act === 'changes') {
-          await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ state: 'In Progress' }) });
+          const url = projId !== '__current__'
+            ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}`
+            : `/api/v1/issues/${encodeURIComponent(id)}`;
+          await apiJson(url, { method: 'PATCH', body: JSON.stringify({ state: 'In Progress' }) });
           toast(`Moved ${id} back to In Progress`);
         } else if (act === 'pause') {
-          await apiJson(`/api/v1/${encodeURIComponent(id)}/pause`, { method: 'POST', body: JSON.stringify({ reason: 'Paused by operator' }) });
+          const url = projId !== '__current__'
+            ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}/pause`
+            : `/api/v1/${encodeURIComponent(id)}/pause`;
+          await apiJson(url, { method: 'POST', body: JSON.stringify({ reason: 'Paused by operator' }) });
           toast(`Paused ${id}`);
+        } else if (act === 'upgrade-resume') {
+          const patchUrl = projId !== '__current__'
+            ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}`
+            : `/api/v1/issues/${encodeURIComponent(id)}`;
+          const curIssue = projId !== '__current__'
+            ? ((state.projectBoards[projId] && state.projectBoards[projId].issues) || []).find((i) => i.identifier === id)
+            : (state.board.issues || []).find((i) => i.identifier === id);
+          const nextLabels = ((curIssue && curIssue.labels) || []).filter((l) => !String(l).toLowerCase().startsWith('profile:'));
+          nextLabels.push('profile:complex');
+          await apiJson(patchUrl, { method: 'PATCH', body: JSON.stringify({ labels: nextLabels }) });
+          if (projId !== '__current__') {
+            await apiJson(`/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}/resume`, { method: 'POST', body: '{}' });
+          } else {
+            await apiJson(`/api/v1/${encodeURIComponent(id)}/resume`, { method: 'POST' }).catch(() => {});
+            await apiJson('/api/v1/refresh', { method: 'POST' });
+          }
+          toast(`Upgraded ${id} to Complex (30m) & resumed`);
         } else if (act === 'resume') {
-          await apiJson(`/api/v1/${encodeURIComponent(id)}/resume`, { method: 'POST' });
-          await apiJson('/api/v1/refresh', { method: 'POST' });
+          if (projId !== '__current__') {
+            await apiJson(`/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(id)}/resume`, { method: 'POST', body: '{}' });
+          } else {
+            await apiJson(`/api/v1/${encodeURIComponent(id)}/resume`, { method: 'POST' }).catch(() => {});
+            const curIssue = (state.board.issues || []).find((i) => i.identifier === id);
+            if (curIssue && ['blocked', 'failed'].includes(String(curIssue.state || '').toLowerCase())) {
+              const targetLane = (state.board.columns || []).includes('In Progress') ? 'In Progress' : (state.board.columns[0] || 'Todo');
+              await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ state: targetLane }) });
+            }
+            await apiJson('/api/v1/refresh', { method: 'POST' });
+          }
           toast(`Resumed ${id}`);
         } else if (act === 'restore') {
           const r = await apiJson(`/api/v1/${encodeURIComponent(id)}/restore-workspace`, { method: 'POST' });
@@ -1022,7 +1364,26 @@
     }
   });
 
+  function captureTaskFormDraft() {
+    const form = $('#new-task-form');
+    if (!form) return;
+    const fd = new FormData(form);
+    state.taskFormDraft = {
+      title: String(fd.get('title') || ''),
+      description: String(fd.get('description') || ''),
+      agent_kind: String(fd.get('agent_kind') || 'auto'),
+      state: String(fd.get('state') || ''),
+      priority: String(fd.get('priority') || '1'),
+      blocked_by: String(fd.get('blocked_by') || ''),
+      profile: String(fd.get('profile') || 'standard'),
+    };
+  }
+
   document.addEventListener('input', (event) => {
+    if (event.target.closest('#new-task-form')) {
+      captureTaskFormDraft();
+      return;
+    }
     if (event.target.id === 'todo-query') {
       state.todoQuery = event.target.value;
       const pos = event.target.selectionStart;
@@ -1173,6 +1534,7 @@
     const submitBtn = e.target.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     const fd = new FormData(e.target);
+    const targetProjectId = String(fd.get('target_project_id') || '__current__');
     let agentKind = String(fd.get('agent_kind') || 'codex');
     if (agentKind === 'auto') {
       agentKind = state.providers.recommended_auto_provider || 'codex';
@@ -1187,18 +1549,49 @@
       labels: [`profile:${String(fd.get('profile') || 'standard')}`],
       blocked_by: dep ? [dep] : [],
     };
+    const filesToUpload = [...(state.pendingFiles || [])];
     try {
-      if (state.todoDraft && state.todoDraft.todo_id) {
+      boardQuery = '';
+      if (targetProjectId && targetProjectId !== '__current__') {
+        if (filesToUpload.length) payload.files = filesToUpload;
+        const created = await apiJson(
+          `/api/v1/projects/${encodeURIComponent(targetProjectId)}/issues`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+        state.pendingFiles = [];
+        state.todoDraft = null;
+        state.taskFormDraft = null;
+        state.boardProjectId = targetProjectId;
+        toast(`Created ${created.identifier} in ${created.project_name}`);
+        state.page = 'Board';
+      } else if (state.todoDraft && state.todoDraft.todo_id) {
         payload.idempotency_key = state.todoDraft.idempotency_key;
         const res = await apiJson(
           `/api/v1/todos/${encodeURIComponent(state.todoDraft.todo_id)}/send-to-board`,
           { method: 'POST', body: JSON.stringify(payload) }
         );
+        if (filesToUpload.length) {
+          await apiJson(`/api/v1/issues/${encodeURIComponent(res.issue.identifier)}/attachments`, {
+            method: 'POST',
+            body: JSON.stringify({ files: filesToUpload }),
+          });
+        }
+        state.pendingFiles = [];
         state.todoDraft = null;
+        state.taskFormDraft = null;
         toast(`Sent to Board as ${res.issue.identifier}`);
         state.page = 'To-Do';
       } else {
         const created = await apiJson('/api/v1/issues', { method: 'POST', body: JSON.stringify(payload) });
+        if (filesToUpload.length) {
+          await apiJson(`/api/v1/issues/${encodeURIComponent(created.identifier)}/attachments`, {
+            method: 'POST',
+            body: JSON.stringify({ files: filesToUpload }),
+          });
+        }
+        state.pendingFiles = [];
+        state.taskFormDraft = null;
+        state.boardProjectId = '__current__';
         toast(`Created ${created.identifier}`);
         state.page = 'Board';
       }
@@ -1274,7 +1667,10 @@
     const id = e.dataTransfer.getData('text/plain');
     if (!id) return;
     try {
-      await apiJson(`/api/v1/issues/${encodeURIComponent(id)}`, {
+      const patchUrl = state.boardProjectId && state.boardProjectId !== '__current__'
+        ? `/api/v1/projects/${encodeURIComponent(state.boardProjectId)}/issues/${encodeURIComponent(id)}`
+        : `/api/v1/issues/${encodeURIComponent(id)}`;
+      await apiJson(patchUrl, {
         method: 'PATCH',
         body: JSON.stringify({ state: col.dataset.c }),
       });
@@ -1285,7 +1681,82 @@
     }
   };
 
+  async function readFilesForUpload(fileList) {
+    const out = [];
+    for (const file of Array.from(fileList || [])) {
+      if (file.size > 15 * 1024 * 1024) {
+        toast(`${file.name} exceeds 15 MB limit`);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+        reader.readAsDataURL(file);
+      });
+      const b64 = dataUrl.includes(',') ? dataUrl.split(',', 2)[1] : dataUrl;
+      out.push({
+        name: file.name,
+        content_type: file.type || 'application/octet-stream',
+        size_bytes: file.size,
+        data_base64: b64,
+      });
+    }
+    return out;
+  }
+
   document.addEventListener('change', async (event) => {
+    if (event.target.closest('#new-task-form') && event.target.id !== 'new-task-files' && event.target.id !== 'new-task-project') {
+      captureTaskFormDraft();
+    }
+    if (event.target.id === 'board-project-select') {
+      state.boardProjectId = event.target.value || '__current__';
+      closeSide();
+      if (state.boardProjectId !== '__current__') {
+        await loadProjectBoard(state.boardProjectId);
+      }
+      render();
+      return;
+    }
+    if (event.target.id === 'new-task-project') {
+      captureTaskFormDraft();
+      state.selectedProjectId = event.target.value || '__current__';
+      if (state.selectedProjectId !== '__current__') {
+        await loadProjectBoard(state.selectedProjectId);
+      }
+      render(true);
+      return;
+    }
+    if (event.target.id === 'new-task-files') {
+      captureTaskFormDraft();
+      const files = await readFilesForUpload(event.target.files);
+      state.pendingFiles = [...(state.pendingFiles || []), ...files];
+      event.target.value = '';
+      render(true);
+      return;
+    }
+    if (event.target.id === 'side-attach-files') {
+      const issueId = event.target.dataset.id;
+      const projId = event.target.dataset.projectId || '__current__';
+      const files = await readFilesForUpload(event.target.files);
+      event.target.value = '';
+      if (issueId && files.length) {
+        const uploadUrl = projId !== '__current__'
+          ? `/api/v1/projects/${encodeURIComponent(projId)}/issues/${encodeURIComponent(issueId)}/attachments`
+          : `/api/v1/issues/${encodeURIComponent(issueId)}/attachments`;
+        try {
+          await apiJson(uploadUrl, {
+            method: 'POST',
+            body: JSON.stringify({ files }),
+          });
+          toast(`Attached ${files.length} file(s)`);
+          openDetail(issueId, { projectId: projId });
+        } catch (err) {
+          toast(`Upload failed: ${err.message}`);
+        }
+      }
+      return;
+    }
     if (event.target.id === 'todo-prio-filter') {
       state.todoPriorityFilter = event.target.value;
       render();
