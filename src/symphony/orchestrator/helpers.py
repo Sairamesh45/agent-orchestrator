@@ -202,11 +202,91 @@ def _is_auto_triage_todo_candidate(issue: Issue, cfg: ServiceConfig) -> bool:
     return bool(_AUTO_TRIAGE_ACCEPTANCE_RE.search(description))
 
 
+# Selectable task execution profiles applied via ticket label `profile:<name>`.
+# All limits are ceilings, not targets; agents stop as soon as work is done.
+EXECUTION_PROFILES: dict[str, dict[str, Any]] = {
+    "simple": {"turns": 3, "timeout_ms": 180_000, "reasoning_effort": "low"},
+    "standard": {"turns": 5, "timeout_ms": 600_000, "reasoning_effort": "medium"},
+    "complex": {"turns": 15, "timeout_ms": 1_800_000, "reasoning_effort": "high"},
+}
+
+
+def _extract_execution_profile(issue: Issue) -> str | None:
+    for raw in issue.labels or ():
+        label = str(raw).strip().lower()
+        if label.startswith("profile:"):
+            name = label.split(":", 1)[1].strip()
+            if name in EXECUTION_PROFILES:
+                return name
+    return None
+
+
+def choose_auto_provider(
+    providers: list[dict[str, Any]],
+    *,
+    preference: str | None = None,
+) -> str | None:
+    """Deterministically pick an execution provider without calling any LLM.
+
+    Selection order:
+      1. Filter to configured, authenticated providers not known to be at 0% quota.
+      2. Honor explicit user preference if eligible.
+      3. Prefer fewer active sessions, then higher known remaining 5h quota,
+         then stable preference order (codex, agy).
+    Never performs mid-task failover.
+    """
+    def _remaining_5h(p: dict[str, Any]) -> float:
+        rl = p.get("rate_limits")
+        if isinstance(rl, dict):
+            windows = rl.get("windows")
+            if isinstance(windows, list):
+                for w in windows:
+                    if isinstance(w, dict) and "five hour" in str(w.get("label") or "").lower():
+                        val = w.get("remaining_percent")
+                        if isinstance(val, (int, float)):
+                            return float(val)
+            primary = rl.get("primary")
+            if isinstance(primary, dict) and isinstance(primary.get("usedPercent"), (int, float)):
+                return max(0.0, 100.0 - float(primary["usedPercent"]))
+        return -1.0
+
+    def _is_eligible(p: dict[str, Any]) -> bool:
+        if not p.get("configured"):
+            return False
+        auth = str(p.get("auth_status") or "").lower()
+        if any(bad in auth for bad in ("unavailable", "not configured", "not logged in", "error", "unauthenticated")):
+            return False
+        rem = _remaining_5h(p)
+        if rem == 0.0:
+            return False
+        return True
+
+    eligible = [p for p in providers if _is_eligible(p)]
+    if not eligible:
+        return None
+    if preference:
+        pref = preference.strip().lower()
+        for p in eligible:
+            if str(p.get("id") or "").lower() == pref:
+                return pref
+    eligible.sort(
+        key=lambda p: (
+            int(p.get("active_sessions") or 0),
+            -_remaining_5h(p),
+            0 if str(p.get("id") or "").lower() == "codex" else 1,
+        )
+    )
+    return str(eligible[0].get("id") or "") or None
+
+
 def _config_for_issue_agent(cfg: ServiceConfig, issue: Issue) -> ServiceConfig:
-    """Return a per-worker config with the ticket's backend override applied.
+    """Return a per-worker config with the ticket's backend and profile applied.
 
     Precedence: per-ticket `agent_kind` pin > `agent.stage_kinds` entry for
     the ticket's current state > workflow-level `agent.kind`.
+    When a ticket carries a `profile:simple|standard|complex` label, all
+    turn-budget and Codex/AGY timeout/reasoning settings are overridden together
+    so no lower per-state or per-session cap unexpectedly clips the profile.
     """
     pin = _requested_agent_kind(issue)
     kinds = selectable_agent_kinds(cfg.agent.profiles)
@@ -217,9 +297,40 @@ def _config_for_issue_agent(cfg: ServiceConfig, issue: Issue) -> ServiceConfig:
             issue=issue.identifier,
         )
     kind = cfg.agent.kind_for_state(issue.state, pin)
-    if kind == cfg.agent.kind:
+    updated_agent = cfg.agent if kind == cfg.agent.kind else replace(cfg.agent, kind=kind)
+    updated_codex = cfg.codex
+    updated_agy = cfg.agy
+    profile_name = _extract_execution_profile(issue)
+    if profile_name is not None:
+        spec = EXECUTION_PROFILES[profile_name]
+        turns = int(spec["turns"])
+        timeout_ms = int(spec["timeout_ms"])
+        effort = str(spec["reasoning_effort"])
+        updated_agent = replace(
+            updated_agent,
+            max_turns=turns,
+            max_total_turns=turns,
+            max_state_turns=turns,
+            max_state_turns_by_state={},
+        )
+        updated_codex = replace(
+            updated_codex,
+            turn_timeout_ms=timeout_ms,
+            stall_timeout_ms=timeout_ms,
+            reasoning_effort=effort,
+        )
+        updated_agy = replace(
+            updated_agy,
+            turn_timeout_ms=timeout_ms,
+            stall_timeout_ms=timeout_ms,
+        )
+    if (
+        updated_agent is cfg.agent
+        and updated_codex is cfg.codex
+        and updated_agy is cfg.agy
+    ):
         return cfg
-    return replace(cfg, agent=replace(cfg.agent, kind=kind))
+    return replace(cfg, agent=updated_agent, codex=updated_codex, agy=updated_agy)
 
 
 def _utc_iso_z() -> str:

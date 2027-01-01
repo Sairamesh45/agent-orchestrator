@@ -1041,8 +1041,21 @@ async def _reconcile_one(
                         await self._maybe_run_wiki_sweep(
                             cfg, identifier=entry.issue.identifier
                         )
+                elif (issue.state or "").strip().lower() in {
+                    "human review",
+                    "blocked",
+                    "failed",
+                }:
+                    # Preserve deliverables and diagnostics for operator review,
+                    # Request Changes reuse, or manual retry.
+                    log.info(
+                        "reconcile_terminal_cleanup_preserved_workspace",
+                        identifier=entry.issue.identifier,
+                        state=issue.state,
+                        path=str(entry.workspace_path),
+                    )
                 else:
-                    # Non-Done terminal state (e.g. Cancelled, Blocked):
+                    # Non-Done, non-review terminal state (e.g. Cancelled, Archive):
                     # no after_done hook, just reap the workspace.
                     await self._workspace_manager.remove(entry.workspace_path)
             finally:
@@ -1213,7 +1226,7 @@ async def _startup_terminal_cleanup(self: Orchestrator, cfg: ServiceConfig) -> N
                         )
                 continue
             state = (issue.state or "").strip().lower()
-            if state in {"blocked", "human review"}:
+            if state in {"blocked", "human review", "failed"}:
                 log.warning(
                     f"startup_terminal_cleanup_preserved_{state.replace(' ', '_')}_workspace",
                     identifier=issue.identifier,

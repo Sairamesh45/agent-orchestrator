@@ -592,13 +592,18 @@ class CodexAppServerBackend(BaseAgentBackend):
     ) -> dict[str, Any]:
         """Send turn/start; if status=inProgress, await turn/completed notif.
 
+        Uses one shared monotonic wall-clock deadline across both the RPC and
+        the completion wait so ``turn_timeout_ms`` is a strict total cap.
         Returns the final Turn dict for downstream status parsing.
         """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + (self._codex.turn_timeout_ms / 1000.0)
+        remaining = max(0.0, deadline - loop.time())
         try:
             result = await self._request(
                 METHOD_TURN_START,
                 params,
-                timeout_s=self._codex.turn_timeout_ms / 1000.0,
+                timeout_s=remaining,
             )
         except ResponseTimeout as exc:
             await self._emit(EVENT_TURN_FAILED, {"reason": "turn_timeout"})
@@ -617,11 +622,16 @@ class CodexAppServerBackend(BaseAgentBackend):
         if status != "inProgress":
             return turn
 
-        # Wait for `turn/completed` notification (or matching error).
+        # Wait for `turn/completed` notification (or matching error) within
+        # the remaining shared wall-clock budget.
+        remaining = max(0.0, deadline - loop.time())
+        if remaining <= 0.0:
+            await self._emit(EVENT_TURN_FAILED, {"reason": "turn_timeout"})
+            raise TurnTimeout("turn timed out waiting for completion")
         try:
             final = await asyncio.wait_for(
                 completion,
-                timeout=self._codex.turn_timeout_ms / 1000.0,
+                timeout=remaining,
             )
         except asyncio.TimeoutError as exc:
             await self._emit(EVENT_TURN_FAILED, {"reason": "turn_timeout"})

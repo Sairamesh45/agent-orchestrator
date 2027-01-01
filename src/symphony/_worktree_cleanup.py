@@ -128,12 +128,29 @@ def _board_links(host: Path, workspace: Path) -> tuple[list[str], list[Path]]:
     return names, boards
 
 
+_IGNORABLE_SCAN_DIRS = frozenset({
+    ".pytest_cache",
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".cache",
+})
+
+
 def _cleanup_registered(host: Path, workspace: Path, *, restore_board_tracking: bool) -> None:
     names, boards = _board_links(host, workspace)
     # Scan without entering junctions, before mutating any of the validated entries.
     junctions: list[Path] = []
 
     def scan_error(error: OSError) -> None:
+        # Windows sandboxes (e.g. pytest) can create restricted ACLs on disposable
+        # cache directories such as .pytest_cache; skip only those known caches.
+        if isinstance(error, PermissionError) and error.filename:
+            if Path(error.filename).name.lower() in _IGNORABLE_SCAN_DIRS:
+                return
         raise error
 
     for directory, children, _ in os.walk(

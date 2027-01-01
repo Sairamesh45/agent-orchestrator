@@ -164,6 +164,10 @@ def _is_opencode_sigterm_retry(agent_kind: str, clean_error: str) -> bool:
 
 
 def _is_retryable_worker_error(agent_kind: str, reason: str, error: str | None) -> bool:
+    # Explicit account/quota exhaustion must stop for the operator even when
+    # the provider message also includes a generic phrase like "try again later".
+    if _is_quota_worker_error(reason, error):
+        return False
     detail = f"{reason}: {error}" if error else reason
     clean = _clean_board_error_message(detail).lower()
     if _has_retryable_worker_marker(clean):
